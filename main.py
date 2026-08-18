@@ -73,7 +73,7 @@ def chat(req: ChatRequest):
 
     # Ollama standard /api/chat payload structure
     req_data = {
-        "model": "llama3",  # Or your specific installed model name like llama3.2
+        "model": "llama3.2:latest",
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt}
