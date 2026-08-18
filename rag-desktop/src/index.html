@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>College Archive Assistant</title>
+
+    <!-- MathJax Configuration -->
+    <script>
+        window.MathJax = {
+            tex: {
+                inlineMath: [['$', '$'], ['\\(', '\\)']],
+                displayMath: [['$$', '$$'], ['\\[', '\\]']]
+            }
+        };
+    </script>
+    <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+
+    <!-- Markdown Parser Library -->
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+
+    <style>
+        :root {
+            font-size: 16px;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background-color: #0f172a;
+            color: #f1f5f9;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            box-sizing: border-box;
+        }
+
+        h2.app-title {
+            margin-top: 0;
+            font-size: 1.2rem;
+            color: #38bdf8;
+            border-bottom: 1px solid #1e293b;
+            padding-bottom: 10px;
+        }
+
+        #chat-container {
+            flex: 1;
+            overflow-y: auto;
+            border: 1px solid #1e293b;
+            border-radius: 12px;
+            padding: 24px;
+            background-color: #1e293b;
+            margin-bottom: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 24px;
+            box-shadow: inset 0 2px 4px rgba(0,0,0,0.3);
+        }
+
+        /* Clean document/paragraph layout with NO borders or chat bubbles */
+        .message {
+            max-width: 100%;
+            line-height: 1.7;
+            font-size: 1rem;
+            word-wrap: break-word;
+        }
+
+        /* User messages styled cleanly */
+        .message.user {
+            background-color: #1e293b;
+            border-left: 4px solid #0284c7;
+            padding-left: 12px;
+            color: #38bdf8;
+            font-weight: 500;
+        }
+
+        /* Assistant answers formatted like articles/reports with titles, bullet points, paragraphs */
+        .message.assistant {
+            color: #e2e8f0;
+        }
+
+        .message.assistant h3, .message.assistant h4 {
+            color: #38bdf8;
+            margin-top: 16px;
+            margin-bottom: 8px;
+        }
+
+        .message.assistant p {
+            margin: 0 0 12px 0;
+        }
+
+        .message.assistant ul, .message.assistant ol {
+            margin: 0 0 12px 0;
+            padding-left: 24px;
+        }
+
+        .message.assistant li {
+            margin-bottom: 6px;
+        }
+
+        #input-container {
+            display: flex;
+            gap: 12px;
+        }
+
+        #chat-input {
+            flex: 1;
+            padding: 14px 16px;
+            border-radius: 10px;
+            border: 1px solid #334155;
+            background-color: #1e293b;
+            color: #fff;
+            font-size: 1rem;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+
+        #chat-input:focus {
+            border-color: #38bdf8;
+            box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
+        }
+
+        #send-btn {
+            padding: 0 24px;
+            border-radius: 10px;
+            border: none;
+            background-color: #0284c7;
+            color: white;
+            font-weight: 600;
+            font-size: 1rem;
+            cursor: pointer;
+            transition: background-color 0.2s;
+        }
+
+        #send-btn:hover {
+            background-color: #0369a1;
+        }
+    </style>
+</head>
+<body>
+    <h2 class="app-title">College Archive Assistant</h2>
+    <div id="chat-container">
+        <div class="message assistant">
+            <p>Hey there, Youssef! 👋 I'm ready to help you navigate your notes, break down engineering concepts, or look up exact file paths with structured summaries and equations.</p>
+        </div>
+    </div>
+
+    <div id="input-container">
+        <input type="text" id="chat-input" placeholder="Ask anything about your notes or files (Press Enter to send)..." />
+        <button id="send-btn" onclick="sendMessage()">Send</button>
+    </div>
+
+    <script>
+        // Enable Cmd+ / Cmd- zooming natively
+        document.addEventListener('keydown', function(e) {
+            if (e.metaKey || e.ctrlKey) {
+                const root = document.documentElement;
+                let currentSize = parseFloat(window.getComputedStyle(root).fontSize);
+                if (e.key === '=' || e.key === '+') {
+                    root.style.fontSize = (currentSize + 1) + 'px';
+                    e.preventDefault();
+                } else if (e.key === '-') {
+                    root.style.fontSize = Math.max(10, currentSize - 1) + 'px';
+                    e.preventDefault();
+                }
+            }
+        });
+
+        async function sendMessage() {
+            const input = document.getElementById('chat-input');
+            const container = document.getElementById('chat-container');
+            const question = input.value.trim();
+            if (!question) return;
+
+            // Display user query
+            const userMsg = document.createElement('div');
+            userMsg.className = 'message user';
+            userMsg.textContent = question;
+            container.appendChild(userMsg);
+
+            input.value = '';
+            container.scrollTop = container.scrollHeight;
+
+            // Display loading indicator
+            const aiMsg = document.createElement('div');
+            aiMsg.className = 'message assistant';
+            aiMsg.innerHTML = '<p>Thinking...</p>';
+            container.appendChild(aiMsg);
+            container.scrollTop = container.scrollHeight;
+
+            try {
+                const response = await fetch('http://127.0.0.1:8000/chat', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        messages: [{ role: "user", content: question }]
+                    })
+                });
+
+                const data = await response.json();
+
+                // Parse markdown into clean HTML headings, paragraphs, and bullet points
+                aiMsg.innerHTML = marked.parse(data.reply);
+
+                if (window.MathJax) {
+                    MathJax.typesetPromise([aiMsg]).then(() => {
+                        container.scrollTop = container.scrollHeight;
+                    });
+                }
+            } catch (error) {
+                aiMsg.innerHTML = '<p style="color: #f87171;">Oops! Couldn\'t reach the local backend server. Make sure your Python backend is running.</p>';
+            }
+        }
+
+        // Enter key listener
+        document.addEventListener('DOMContentLoaded', () => {
+            const input = document.getElementById('chat-input');
+            input.addEventListener('keydown', function(event) {
+                if (event.key === 'Enter') {
+                    event.preventDefault();
+                    sendMessage();
+                }
+            });
+        });
+    </script>
+</body>
+</html>
