@@ -6,3 +6,4 @@ build/
 dist/
 rag-desktop/node_modules/
 rag-desktop/src-tauri/target/
+chroma_db/
