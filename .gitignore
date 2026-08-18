@@ -1,5 +1,8 @@
 venv/
-chroma_db/
 data/
 __pycache__/
 .DS_Store
+build/
+dist/
+rag-desktop/node_modules/
+rag-desktop/src-tauri/target/
