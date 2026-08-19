@@ -3,21 +3,41 @@
     windows_subsystem = "windows"
 )]
 
-// 1. Import ShellExt to fix the `.shell()` error
 use tauri_plugin_shell::ShellExt;
+use tauri_plugin_shell::process::CommandEvent;
 
 fn main() {
     tauri::Builder::default()
-        // 2. Initialize the shell plugin
         .plugin(tauri_plugin_shell::init())
         .setup(|app| {
-            // 3. Make sure the sidecar name matches "backend" from your tauri.conf.json
             let sidecar_command = app.shell().sidecar("backend").unwrap();
-            let (_rx, _child) = sidecar_command.spawn().expect("Failed to launch backend sidecar");
+            let (mut rx, _child) = sidecar_command
+                .spawn()
+                .expect("Failed to launch backend sidecar");
+
+            // Actually surface the backend's output instead of discarding it.
+            tauri::async_runtime::spawn(async move {
+                while let Some(event) = rx.recv().await {
+                    match event {
+                        CommandEvent::Stdout(line) => {
+                            println!("[backend] {}", String::from_utf8_lossy(&line));
+                        }
+                        CommandEvent::Stderr(line) => {
+                            eprintln!("[backend ERROR] {}", String::from_utf8_lossy(&line));
+                        }
+                        CommandEvent::Error(err) => {
+                            eprintln!("[backend spawn error] {}", err);
+                        }
+                        CommandEvent::Terminated(payload) => {
+                            eprintln!("[backend terminated] exit code: {:?}", payload.code);
+                        }
+                        _ => {}
+                    }
+                }
+            });
+
             Ok(())
         })
-        // 4. Added the missing '!' for the generate_context macro
         .run(tauri::generate_context!())
-        // 5. Changed .error() to .expect() to fix the Result handling error
         .expect("error while running tauri application");
 }

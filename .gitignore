@@ -7,3 +7,6 @@ dist/
 rag-desktop/node_modules/
 rag-desktop/src-tauri/target/
 chroma_db/
+/build/main
+/build
+rag-desktop/src-tauri/binaries/backend-aarch64-apple-darwin

@@ -1,9 +1,10 @@
 import os
 import glob
+import json
+import urllib.request
 from pathlib import Path
 import fitz  # PyMuPDF
 import chromadb
-from sentence_transformers import SentenceTransformer
 
 DATA_DIR = "/Users/youssef_ramadan/My Files/College Archive"
 
@@ -13,10 +14,22 @@ CHROMA_PATH = str(BASE_DIR / "chroma_db")
 
 CHUNK_SIZE = 500
 CHUNK_OVERLAP = 50
+EMBED_MODEL = "all-minilm"  # run `ollama pull all-minilm` first
+
+
+def get_embedding(text):
+    req_data = {"model": EMBED_MODEL, "prompt": text}
+    req_obj = urllib.request.Request(
+        "http://localhost:11434/api/embeddings",
+        data=json.dumps(req_data).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req_obj) as response:
+        body = json.loads(response.read().decode("utf-8"))
+        return body["embedding"]
 
 
 def extract_text_from_pdf(path):
-    # PyMuPDF preserves mathematical formatting much better than pypdf
     doc = fitz.open(path)
     text = ""
     for page in doc:
@@ -38,15 +51,13 @@ def chunk_text(text, chunk_size=CHUNK_SIZE, overlap=CHUNK_OVERLAP):
 def main():
     client = chromadb.PersistentClient(path=CHROMA_PATH)
 
-    # Wipe the old, badly formatted database and start fresh
     try:
         client.delete_collection("course_notes")
         print("Cleared old database. Starting fresh ingestion...")
     except ValueError:
-        pass  # Collection doesn't exist yet
+        pass
 
     collection = client.create_collection("course_notes")
-    model = SentenceTransformer("all-MiniLM-L6-v2")
 
     pdf_pattern = os.path.join(DATA_DIR, "**/*.pdf")
     pdf_files = glob.glob(pdf_pattern, recursive=True)
@@ -65,7 +76,7 @@ def main():
             for chunk in chunks:
                 if not chunk.strip():
                     continue
-                embedding = model.encode(chunk).tolist()
+                embedding = get_embedding(chunk)
                 collection.add(
                     ids=[f"chunk_{chunk_id}_{filename}"],
                     embeddings=[embedding],

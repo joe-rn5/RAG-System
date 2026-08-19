@@ -4,7 +4,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import List
 import chromadb
-from sentence_transformers import SentenceTransformer
 from pathlib import Path
 import urllib.request
 import json
@@ -24,7 +23,20 @@ CHROMA_PATH = str(BASE_DIR / "chroma_db")
 
 client = chromadb.PersistentClient(path=CHROMA_PATH)
 collection = client.get_or_create_collection("course_notes")
-model = SentenceTransformer("all-MiniLM-L6-v2")
+
+EMBED_MODEL = "all-minilm"  # must match what ingest.py used
+
+
+def get_embedding(text):
+    req_data = {"model": EMBED_MODEL, "prompt": text}
+    req_obj = urllib.request.Request(
+        "http://localhost:11434/api/embeddings",
+        data=json.dumps(req_data).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req_obj) as response:
+        body = json.loads(response.read().decode("utf-8"))
+        return body["embedding"]
 
 
 class Message(BaseModel):
@@ -40,8 +52,7 @@ class ChatRequest(BaseModel):
 def chat(req: ChatRequest):
     user_query = req.messages[-1].content
 
-    # Vector search in ChromaDB
-    query_embedding = model.encode(user_query).tolist()
+    query_embedding = get_embedding(user_query)
     results = collection.query(
         query_embeddings=[query_embedding],
         n_results=4
@@ -60,18 +71,29 @@ def chat(req: ChatRequest):
     context = "\n\n---\n\n".join(context_blocks)
     source_list_str = ", ".join(sources) if sources else "None"
 
-    # System instruction and prompt payload matching Ollama's chat format
     system_prompt = (
-        "You are a friendly, highly intelligent AI companion and engineering tutor for Youssef. "
-        "If the user asks an academic question, use the provided course notes context below to answer. "
-        "CRITICAL REQUIREMENT: You MUST explicitly state the exact source file name and path where this information was found (e.g., 'Analog_project.pdf'). "
-        "Structure your answer cleanly using headings (### Title), paragraphs, and bullet points. "
+        "You are Youssef's engineering tutor and AI assistant. You have two sources of knowledge: "
+        "your own general knowledge, and Youssef's personal course archive (given as context below, if any was retrieved).\n\n"
+        "Decide which one to use based on the question itself:\n"
+        "- If the question is general, trivial, or not something Youssef's own notes would specifically cover "
+        "(basic definitions, casual conversation, general reasoning, math that doesn't depend on his materials), "
+        "just answer directly from your own knowledge. Do not mention or reference the archive at all in that case.\n"
+        "- If the question is genuinely about Youssef's coursework AND the context below actually contains relevant "
+        "material, base your answer on that context and explicitly state the exact source file name where you found "
+        "it (e.g. 'Analog_project.pdf').\n\n"
+        "Never cite a source file unless your answer genuinely came from the context below — an irrelevant retrieved "
+        "chunk should be ignored, not force-fitted into the answer.\n"
+        "Never narrate this decision process itself — don't say things like 'since this is a general question, "
+        "I'll answer from my own knowledge.' Just answer directly, as if the question were simply asked to you.\n"
+        "Structure your answer cleanly using headings (### Title), paragraphs, and bullet points where it helps. "
         "Format any mathematical equations, formulas, or variables using LaTeX ($inline$ or $$block$$)."
     )
 
-    user_prompt = f"Context from Course Notes:\n{context}\n\nIdentified Source Files: {source_list_str}\n\nQuestion: {user_query}"
+    user_prompt = (
+        f"Context from Youssef's course archive (may or may not be relevant to this specific question):\n{context}\n\n"
+        f"Question: {user_query}"
+    )
 
-    # Ollama standard /api/chat payload structure
     req_data = {
         "model": "llama3.2:latest",
         "messages": [
