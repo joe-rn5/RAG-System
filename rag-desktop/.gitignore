@@ -22,6 +22,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+# Build artifacts and binaries
 build/
 dist/
-src-tauri/binaries/backend*
+rag-desktop/src-tauri/binaries/
