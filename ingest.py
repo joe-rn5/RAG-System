@@ -69,7 +69,9 @@ def main():
     chunk_id = 0
     for pdf_path in pdf_files:
         filename = os.path.basename(pdf_path)
-        print(f"Processing {filename}...")
+        rel_path = os.path.relpath(pdf_path, DATA_DIR)
+        course_name = os.path.dirname(rel_path) or "Uncategorized"
+        print(f"Processing {filename} (course: {course_name})...")
         try:
             text = extract_text_from_pdf(pdf_path)
             chunks = chunk_text(text)
@@ -81,7 +83,7 @@ def main():
                     ids=[f"chunk_{chunk_id}_{filename}"],
                     embeddings=[embedding],
                     documents=[chunk],
-                    metadatas=[{"source": filename}],
+                    metadatas=[{"source": filename, "course": course_name}],
                 )
                 chunk_id += 1
         except Exception as e:

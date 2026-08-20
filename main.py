@@ -60,7 +60,7 @@ def chat(req: ChatRequest):
     query_embedding = get_embedding(user_query)
     results = collection.query(
         query_embeddings=[query_embedding],
-        n_results=4
+        n_results=8
     )
 
     retrieved_docs = results['documents'][0] if results['documents'] else []
@@ -75,21 +75,33 @@ def chat(req: ChatRequest):
 
     context = "\n\n---\n\n".join(context_blocks)
 
-    # Full inventory of the archive, for broad questions vector search alone can't answer
-    # (e.g. "what courses do I have") — chunk similarity search will never surface this,
-    # since the answer isn't textually similar to any single chunk's content.
+    # Full inventory of the archive, grouped by course, for broad questions vector search
+    # alone can't answer (e.g. "what courses do I have") — chunk similarity search will
+    # never surface this, since the answer isn't textually similar to any single chunk.
     all_metadatas = collection.get(include=["metadatas"])["metadatas"]
-    all_sources = sorted(set(m.get("source", "Unknown file") for m in all_metadatas))
-    archive_file_list = "\n".join(f"- {f}" for f in all_sources) if all_sources else "(archive is empty)"
+    courses = {}
+    for m in all_metadatas:
+        course = m.get("course", "Uncategorized")
+        fname = m.get("source", "Unknown file")
+        courses.setdefault(course, set()).add(fname)
+
+    archive_lines = []
+    for course in sorted(courses.keys()):
+        archive_lines.append(f"Course: {course}")
+        for fname in sorted(courses[course]):
+            archive_lines.append(f"  - {fname}")
+    archive_file_list = "\n".join(archive_lines) if archive_lines else "(archive is empty)"
 
     system_prompt = (
         "You are Youssef's engineering tutor and AI assistant. You have three sources of knowledge: "
         "your own general knowledge, a full list of files in Youssef's course archive, and specific "
         "excerpts retrieved for this particular question (given as context below).\n\n"
         "How to use them:\n"
-        "- If Youssef asks a broad question about the archive itself (e.g. 'what courses do I have', "
-        "'what files do you have', 'list my materials'), answer using the FULL FILE LIST — the excerpts "
-        "are only a handful of chunks and will never cover everything in the archive.\n"
+        "- The archive is organized by course: each file's course is the folder it lives in. When Youssef "
+        "asks a broad question about the archive itself (e.g. 'what courses do I have', 'what am I taking', "
+        "'list my materials'), answer using the FULL ARCHIVE STRUCTURE below — read off the distinct 'Course:' "
+        "names, don't guess from file content. The excerpts are only a handful of chunks and will never cover "
+        "everything.\n"
         "- If Youssef asks about specific content (e.g. 'explain X', 'what does my note say about Y'), "
         "use the excerpts if they're actually relevant to the question.\n"
         "- If the question is general or trivial and unrelated to his archive, just answer from your own "
@@ -99,11 +111,22 @@ def chat(req: ChatRequest):
         "for every sentence — one light mention is enough. Never narrate your own decision process out "
         "loud (don't say things like 'since this is general, I'll use my own knowledge').\n"
         "Structure your answer cleanly using headings (### Title), paragraphs, and bullet points where "
-        "it helps. Format math using LaTeX ($inline$ or $$block$$)."
+        "it helps.\n\n"
+        "MATH FORMATTING — this is important, follow it exactly: any equation, formula, or variable must "
+        "be written in LaTeX, never as plain unicode symbols. Wrap inline math in single dollar signs and "
+        "block equations in double dollar signs.\n"
+        "Correct: $\\Delta\\omega$, $e^{-j\\omega t}$, $$y(t) = x(t)\\cos(\\Delta\\omega t)$$\n"
+        "Incorrect: Δω, e^-jωt, y(t) = x(t) cos(Δωt) — never output math this way.\n"
+        "Also incorrect: [ y(t) = x(t) cos(\\omega t) ] — square brackets are NOT a valid math delimiter here "
+        "and will not render. Only $ and $$ work.\n\n"
+        "EQUATION FIDELITY — critical: when an equation appears in the excerpts below, copy it exactly as "
+        "written there. Do not re-derive it, simplify it, or reconstruct it from your own memory of the "
+        "topic — that is how errors get introduced. If the excerpts don't contain the full equation you "
+        "need, say so explicitly rather than filling the gap yourself."
     )
 
     user_prompt = (
-        f"Full list of files currently in Youssef's archive:\n{archive_file_list}\n\n"
+        f"Full archive structure (organized by course):\n{archive_file_list}\n\n"
         f"Most relevant excerpts for this specific question (may or may not be relevant):\n{context}\n\n"
         f"Question: {user_query}"
     )
