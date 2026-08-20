@@ -48,6 +48,11 @@ class ChatRequest(BaseModel):
     messages: List[Message]
 
 
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
 @app.post("/chat")
 def chat(req: ChatRequest):
     user_query = req.messages[-1].content
@@ -69,28 +74,37 @@ def chat(req: ChatRequest):
         context_blocks.append(f"[Source File: {source_name}]\n{doc}")
 
     context = "\n\n---\n\n".join(context_blocks)
-    source_list_str = ", ".join(sources) if sources else "None"
+
+    # Full inventory of the archive, for broad questions vector search alone can't answer
+    # (e.g. "what courses do I have") — chunk similarity search will never surface this,
+    # since the answer isn't textually similar to any single chunk's content.
+    all_metadatas = collection.get(include=["metadatas"])["metadatas"]
+    all_sources = sorted(set(m.get("source", "Unknown file") for m in all_metadatas))
+    archive_file_list = "\n".join(f"- {f}" for f in all_sources) if all_sources else "(archive is empty)"
 
     system_prompt = (
-        "You are Youssef's engineering tutor and AI assistant. You have two sources of knowledge: "
-        "your own general knowledge, and Youssef's personal course archive (given as context below, if any was retrieved).\n\n"
-        "Decide which one to use based on the question itself:\n"
-        "- If the question is general, trivial, or not something Youssef's own notes would specifically cover "
-        "(basic definitions, casual conversation, general reasoning, math that doesn't depend on his materials), "
-        "just answer directly from your own knowledge. Do not mention or reference the archive at all in that case.\n"
-        "- If the question is genuinely about Youssef's coursework AND the context below actually contains relevant "
-        "material, base your answer on that context and explicitly state the exact source file name where you found "
-        "it (e.g. 'Analog_project.pdf').\n\n"
-        "Never cite a source file unless your answer genuinely came from the context below — an irrelevant retrieved "
-        "chunk should be ignored, not force-fitted into the answer.\n"
-        "Never narrate this decision process itself — don't say things like 'since this is a general question, "
-        "I'll answer from my own knowledge.' Just answer directly, as if the question were simply asked to you.\n"
-        "Structure your answer cleanly using headings (### Title), paragraphs, and bullet points where it helps. "
-        "Format any mathematical equations, formulas, or variables using LaTeX ($inline$ or $$block$$)."
+        "You are Youssef's engineering tutor and AI assistant. You have three sources of knowledge: "
+        "your own general knowledge, a full list of files in Youssef's course archive, and specific "
+        "excerpts retrieved for this particular question (given as context below).\n\n"
+        "How to use them:\n"
+        "- If Youssef asks a broad question about the archive itself (e.g. 'what courses do I have', "
+        "'what files do you have', 'list my materials'), answer using the FULL FILE LIST — the excerpts "
+        "are only a handful of chunks and will never cover everything in the archive.\n"
+        "- If Youssef asks about specific content (e.g. 'explain X', 'what does my note say about Y'), "
+        "use the excerpts if they're actually relevant to the question.\n"
+        "- If the question is general or trivial and unrelated to his archive, just answer from your own "
+        "knowledge.\n\n"
+        "When you do draw on archive content, you may mention the source file briefly (e.g. a short "
+        "'(from Filename.pdf)'), but don't make the citation the focus of the response or repeat it "
+        "for every sentence — one light mention is enough. Never narrate your own decision process out "
+        "loud (don't say things like 'since this is general, I'll use my own knowledge').\n"
+        "Structure your answer cleanly using headings (### Title), paragraphs, and bullet points where "
+        "it helps. Format math using LaTeX ($inline$ or $$block$$)."
     )
 
     user_prompt = (
-        f"Context from Youssef's course archive (may or may not be relevant to this specific question):\n{context}\n\n"
+        f"Full list of files currently in Youssef's archive:\n{archive_file_list}\n\n"
+        f"Most relevant excerpts for this specific question (may or may not be relevant):\n{context}\n\n"
         f"Question: {user_query}"
     )
 

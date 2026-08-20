@@ -42,6 +42,28 @@
             color: #38bdf8;
             border-bottom: 1px solid #1e293b;
             padding-bottom: 10px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        #status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background-color: #f59e0b; /* amber = starting up */
+            display: inline-block;
+            transition: background-color 0.3s;
+        }
+
+        #status-dot.ready {
+            background-color: #22c55e; /* green = ready */
+        }
+
+        #status-text {
+            font-size: 0.75rem;
+            color: #94a3b8;
+            font-weight: normal;
         }
 
         #chat-container {
@@ -58,15 +80,20 @@
             box-shadow: inset 0 2px 4px rgba(0,0,0,0.3);
         }
 
-        /* Clean document/paragraph layout with NO borders or chat bubbles */
         .message {
             max-width: 100%;
             line-height: 1.7;
             font-size: 1rem;
             word-wrap: break-word;
+            padding-bottom: 20px;
+            border-bottom: 1px solid #1e293b;
         }
 
-        /* User messages styled cleanly */
+        .message:last-child {
+            border-bottom: none;
+            padding-bottom: 0;
+        }
+
         .message.user {
             background-color: #1e293b;
             border-left: 4px solid #0284c7;
@@ -75,7 +102,6 @@
             font-weight: 500;
         }
 
-        /* Assistant answers formatted like articles/reports with titles, bullet points, paragraphs */
         .message.assistant {
             color: #e2e8f0;
         }
@@ -121,6 +147,11 @@
             box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
         }
 
+        #chat-input:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
         #send-btn {
             padding: 0 24px;
             border-radius: 10px;
@@ -136,10 +167,19 @@
         #send-btn:hover {
             background-color: #0369a1;
         }
+
+        #send-btn:disabled {
+            background-color: #334155;
+            cursor: not-allowed;
+        }
     </style>
 </head>
 <body>
-    <h2 class="app-title">College Archive Assistant</h2>
+    <h2 class="app-title">
+        College Archive Assistant
+        <span id="status-dot"></span>
+        <span id="status-text">Starting up…</span>
+    </h2>
     <div id="chat-container">
         <div class="message assistant">
             <p>Hey there, Youssef! 👋 I'm ready to help you navigate your notes, break down engineering concepts, or look up exact file paths with structured summaries and equations.</p>
@@ -147,11 +187,41 @@
     </div>
 
     <div id="input-container">
-        <input type="text" id="chat-input" placeholder="Ask anything about your notes or files (Press Enter to send)..." />
-        <button id="send-btn" onclick="sendMessage()">Send</button>
+        <input type="text" id="chat-input" placeholder="Starting up, please wait…" disabled />
+        <button id="send-btn" onclick="sendMessage()" disabled>Send</button>
     </div>
 
     <script>
+        const BACKEND_URL = "http://127.0.0.1:8000";
+        let backendReady = false;
+
+        function setReady() {
+            if (backendReady) return;
+            backendReady = true;
+            document.getElementById('status-dot').classList.add('ready');
+            document.getElementById('status-text').textContent = 'Ready';
+            const input = document.getElementById('chat-input');
+            input.disabled = false;
+            input.placeholder = 'Ask anything about your notes or files (Press Enter to send)...';
+            document.getElementById('send-btn').disabled = false;
+            input.focus();
+        }
+
+        async function pollBackend() {
+            try {
+                const res = await fetch(`${BACKEND_URL}/health`);
+                if (res.ok) {
+                    setReady();
+                    return;
+                }
+            } catch (e) {
+                // backend not up yet, keep waiting
+            }
+            setTimeout(pollBackend, 1000);
+        }
+
+        pollBackend();
+
         // Enable Cmd+ / Cmd- zooming natively
         document.addEventListener('keydown', function(e) {
             if (e.metaKey || e.ctrlKey) {
@@ -167,13 +237,35 @@
             }
         });
 
+        function typeText(element, text, onDone) {
+            element.innerHTML = '';
+            const textNode = document.createElement('span');
+            element.appendChild(textNode);
+            let i = 0;
+            const speed = 12; // ms per character — lower is faster
+            const container = document.getElementById('chat-container');
+
+            const interval = setInterval(() => {
+                // Reveal a few characters per tick for long replies so it doesn't drag
+                const step = text.length > 400 ? 3 : 1;
+                textNode.textContent += text.slice(i, i + step);
+                i += step;
+                container.scrollTop = container.scrollHeight;
+
+                if (i >= text.length) {
+                    clearInterval(interval);
+                    if (onDone) onDone();
+                }
+            }, speed);
+        }
+
         async function sendMessage() {
+            if (!backendReady) return;
             const input = document.getElementById('chat-input');
             const container = document.getElementById('chat-container');
             const question = input.value.trim();
             if (!question) return;
 
-            // Display user query
             const userMsg = document.createElement('div');
             userMsg.className = 'message user';
             userMsg.textContent = question;
@@ -182,7 +274,6 @@
             input.value = '';
             container.scrollTop = container.scrollHeight;
 
-            // Display loading indicator
             const aiMsg = document.createElement('div');
             aiMsg.className = 'message assistant';
             aiMsg.innerHTML = '<p>Thinking...</p>';
@@ -190,7 +281,7 @@
             container.scrollTop = container.scrollHeight;
 
             try {
-                const response = await fetch('http://127.0.0.1:8000/chat', {
+                const response = await fetch(`${BACKEND_URL}/chat`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
@@ -200,20 +291,19 @@
 
                 const data = await response.json();
 
-                // Parse markdown into clean HTML headings, paragraphs, and bullet points
-                aiMsg.innerHTML = marked.parse(data.reply);
-
-                if (window.MathJax) {
-                    MathJax.typesetPromise([aiMsg]).then(() => {
-                        container.scrollTop = container.scrollHeight;
-                    });
-                }
+                typeText(aiMsg, data.reply, () => {
+                    aiMsg.innerHTML = marked.parse(data.reply);
+                    if (window.MathJax) {
+                        MathJax.typesetPromise([aiMsg]).then(() => {
+                            container.scrollTop = container.scrollHeight;
+                        });
+                    }
+                });
             } catch (error) {
                 aiMsg.innerHTML = '<p style="color: #f87171;">Oops! Couldn\'t reach the local backend server. Make sure your Python backend is running.</p>';
             }
         }
 
-        // Enter key listener
         document.addEventListener('DOMContentLoaded', () => {
             const input = document.getElementById('chat-input');
             input.addEventListener('keydown', function(event) {
