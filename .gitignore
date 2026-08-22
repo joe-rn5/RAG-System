@@ -10,3 +10,4 @@ chroma_db/
 /build/main
 /build
 rag-desktop/src-tauri/binaries/backend-aarch64-apple-darwin
+analysis_output/chunks_per_course.png
