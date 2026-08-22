@@ -21,12 +21,14 @@ It:
 1. Extracts and chunks the text from every PDF
 2. Embeds each chunk locally (via Ollama) and stores it in a vector database,
    tagged with which course folder it came from
-3. On each question, retrieves the most relevant chunks
-4. Sends those chunks — plus a full list of every course/file in your archive
-   — to a local LLM
-5. Returns an answer that distinguishes between "explain this specific
-   content" questions and "what's in my archive overall" questions, citing
-   source files where relevant
+3. On each question, **rewrites it into a standalone search query** using the
+   conversation history — so a follow-up like "what's the equation for it?"
+   gets resolved to what "it" actually refers to before searching
+4. Retrieves the most relevant chunks using that rewritten query
+5. Sends those chunks — plus a full list of every course/file in the archive
+   and the real conversation history — to a local LLM
+6. Returns an answer with a structured list of source files it actually drew
+   from, rendered separately from the answer text
 
 Retrieval first, generation second — answers are grounded in your actual
 notes, not the model's general training data.
@@ -39,21 +41,21 @@ notes, not the model's general training data.
   is captured as metadata, so broad questions like "what courses do I have"
   are answered from the actual archive structure, not a biased sample of
   vector-search results.
-- **Conversation memory** — follow-up questions ("what about the equation
-  for that?") use the full conversation history, not just the latest message
-  in isolation.
-- **Source attribution** — cites the file an answer came from, without
-  making every response a wall of citations for questions that don't need
-  one.
-- **Math-aware** — PDF extraction preserves formulas, and responses render
-  proper LaTeX via MathJax.
+- **Context-aware retrieval.** Vague follow-up questions don't just get
+  passed to conversation memory — the search query itself is rewritten first
+  (via a small LLM call that resolves pronouns like "it"/"that" against
+  recent history), so retrieval actually finds the right chunks instead of
+  searching for near-meaningless text like "what is the equation of it."
+- **Structured source attribution** — the backend returns a `sources` list
+  separately from the answer text, rendered as its own line under each
+  response instead of being woven into the prose.
+- **Math-aware** — PDF extraction preserves formulas, responses render LaTeX
+  via MathJax, and a regex cleanup pass normalizes equations the model
+  outputs with the wrong delimiters (e.g. plain brackets) before rendering,
+  as a safety net on top of prompting.
 - **Native desktop app** — packaged with Tauri v2. The Python backend runs
-  as a bundled sidecar process that starts and stops with the app; the UI
-  waits for a `/health` check before enabling input, so there's no
-  race-condition error on launch.
-- **Typing effect + readiness indicator** — responses appear progressively
-  rather than all at once, and a status dot shows when the backend is still
-  starting up.
+  as a bundled sidecar process; the UI waits for a `/health` check before
+  enabling input, so there's no race-condition error on launch.
 
 ## Tech stack
 
@@ -65,7 +67,7 @@ notes, not the model's general training data.
 | PDF extraction | PyMuPDF (`fitz`) |
 | Embeddings | Ollama (`all-minilm`) |
 | Vector store | ChromaDB |
-| LLM | Local model via Ollama (default: `llama3.2`) |
+| LLM | Local model via Ollama (`qwen2.5-coder:7b`) — used for both the chat answer and the standalone query rewrite |
 | Packaging | PyInstaller (backend) + Tauri bundler (app) |
 
 ## Architecture
@@ -77,12 +79,17 @@ Tauri desktop window (HTML/CSS/JS)
             v
 FastAPI backend (bundled as a Tauri sidecar)
             |
-            +--> ChromaDB  --- vector search over indexed notes,
-            |                  tagged by course folder
+            +--> Ollama: rewrite the question into a standalone search query
             |
-            +--> Ollama (localhost:11434)
-                    - all-minilm for embeddings
-                    - llama3.2 for generation
+            +--> ChromaDB  --- vector search using the rewritten query,
+            |                  results tagged by course folder
+            |
+            +--> Ollama: generate the answer
+                    (system prompt + archive structure + retrieved
+                     excerpts + conversation history)
+            |
+            v
+    regex LaTeX cleanup -> { reply, sources }
 ```
 
 ## Getting started
@@ -92,7 +99,7 @@ FastAPI backend (bundled as a Tauri sidecar)
 - macOS (Apple Silicon)
 - [Ollama](https://ollama.com), with both models pulled:
   ```bash
-  ollama pull llama3.2
+  ollama pull qwen2.5-coder:7b
   ollama pull all-minilm
   ```
 - Python 3.12+
@@ -153,6 +160,7 @@ npm run tauri dev
 
 cp dist/main src-tauri/binaries/backend-aarch64-apple-darwin
 cd rag-desktop
+rm -rf src-tauri/target/release/bundle
 npm run tauri build
 ```
 
@@ -164,7 +172,7 @@ broken binary here is much faster than debugging it through the full app.
 ```
 RAG-System/
 ├── ingest.py             # PDF → chunks → embeddings → ChromaDB, course-aware
-├── main.py                # FastAPI backend: /chat, /health
+├── main.py                # FastAPI backend: /chat, /health, query rewriting, LaTeX cleanup
 ├── main.spec               # PyInstaller build config
 ├── rag-desktop/            # Tauri desktop app (frontend + Rust shell)
 └── .gitignore
@@ -172,15 +180,16 @@ RAG-System/
 
 ## Known limitations
 
-- **Equation fidelity isn't perfect.** Local models in the 3B-7B range
-  (this project uses `llama3.2`) can occasionally misreproduce complex
-  equations from source material, especially when different phrasings of a
-  question retrieve different chunks. For anything grade-critical, treat
-  this as a pointer to *which file* has the answer, not as the final
-  answer — verify against the actual PDF.
-- Retrieval is chunk-based (top-k vector similarity) with a separate
-  full-archive listing for broad questions; there's no hybrid (keyword +
-  vector) search yet.
+- **Equation fidelity isn't perfect.** Local models in this size range can
+  occasionally misreproduce complex equations from source material. For
+  anything grade-critical, treat an answer as a pointer to *which file* has
+  the information, not as the final answer — verify against the actual PDF.
+- **Every chat message costs two LLM calls** (the standalone query rewrite,
+  then the actual answer) rather than one — noticeably more latency per
+  message than a simpler single-call design, in exchange for meaningfully
+  better multi-turn retrieval.
+- `ingest.py` rebuilds the entire vector database from scratch on every run
+  rather than incrementally indexing only new/changed files.
 
 ## Roadmap
 
@@ -188,9 +197,7 @@ RAG-System/
 - [ ] Multimodal support — photos of handwritten equations/diagrams via OCR
       or a vision-capable local model
 - [ ] Streaming responses
-- [ ] Show the raw retrieved excerpt alongside the model's answer, so
-      equation-heavy questions can always be cross-checked against the
-      literal source text
+- [ ] Incremental ingestion instead of a full rebuild each time
 - [ ] Hybrid (keyword + vector) search for better retrieval
 
 ## License
