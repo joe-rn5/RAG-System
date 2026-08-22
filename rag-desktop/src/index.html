@@ -194,6 +194,7 @@
     <script>
         const BACKEND_URL = "http://127.0.0.1:8000";
         let backendReady = false;
+        let messages = [];
 
         function setReady() {
             if (backendReady) return;
@@ -273,6 +274,7 @@
 
             input.value = '';
             container.scrollTop = container.scrollHeight;
+            messages.push({ role: "user", content: question });
 
             const aiMsg = document.createElement('div');
             aiMsg.className = 'message assistant';
@@ -284,12 +286,11 @@
                 const response = await fetch(`${BACKEND_URL}/chat`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        messages: [{ role: "user", content: question }]
-                    })
+                    body: JSON.stringify({ messages: messages })
                 });
 
                 const data = await response.json();
+                messages.push({ role: "assistant", content: data.reply });
 
                 typeText(aiMsg, data.reply, () => {
                     aiMsg.innerHTML = marked.parse(data.reply);

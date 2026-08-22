@@ -131,10 +131,15 @@ def chat(req: ChatRequest):
         f"Question: {user_query}"
     )
 
+    # Prior turns, unmodified — only the current (last) turn gets the RAG-augmented prompt.
+    # Without this, every message was being treated as a context-free, isolated question.
+    history = [{"role": m.role, "content": m.content} for m in req.messages[:-1]]
+
     req_data = {
         "model": "llama3.2:latest",
         "messages": [
             {"role": "system", "content": system_prompt},
+            *history,
             {"role": "user", "content": user_prompt}
         ],
         "stream": False
