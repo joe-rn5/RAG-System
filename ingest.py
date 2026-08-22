@@ -69,10 +69,17 @@ def main():
     chunk_id = 0
     for pdf_path in pdf_files:
         filename = os.path.basename(pdf_path)
-        # The immediate parent folder is treated as the course name — e.g.
-        # "College Archive/Systems Programming/lect08-week7.pdf" -> course = "Systems Programming"
+        # Course = first two path segments (e.g. "TERM 6" + "Microprocessors Systems"),
+        # ignoring any deeper sub-organization like "Lectures"/"Notes"/"Courses" so the
+        # same course doesn't get fragmented into several fake "courses".
         rel_path = os.path.relpath(pdf_path, DATA_DIR)
-        course_name = os.path.dirname(rel_path) or "Uncategorized"
+        parts = Path(rel_path).parts[:-1]  # directory parts only, excluding the filename
+        if len(parts) >= 2:
+            course_name = f"{parts[0]} - {parts[1]}"
+        elif len(parts) == 1:
+            course_name = parts[0]
+        else:
+            course_name = "Uncategorized"
         print(f"Processing {filename} (course: {course_name})...")
         try:
             text = extract_text_from_pdf(pdf_path)

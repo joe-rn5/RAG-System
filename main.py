@@ -27,6 +27,27 @@ collection = client.get_or_create_collection("course_notes")
 EMBED_MODEL = "all-minilm"  # must match what ingest.py used
 
 
+def build_archive_file_list():
+    all_metadatas = collection.get(include=["metadatas"])["metadatas"]
+    courses = {}
+    for m in all_metadatas:
+        course = m.get("course", "Uncategorized")
+        fname = m.get("source", "Unknown file")
+        courses.setdefault(course, set()).add(fname)
+
+    archive_lines = []
+    for course in sorted(courses.keys()):
+        archive_lines.append(f"Course: {course}")
+        for fname in sorted(courses[course]):
+            archive_lines.append(f"  - {fname}")
+    return "\n".join(archive_lines) if archive_lines else "(archive is empty)"
+
+
+# Built once at startup, not on every request — ingest.py only runs occasionally,
+# so this only needs refreshing when the app restarts after a re-ingest.
+ARCHIVE_FILE_LIST = build_archive_file_list()
+
+
 def get_embedding(text):
     req_data = {"model": EMBED_MODEL, "prompt": text}
     req_obj = urllib.request.Request(
@@ -75,23 +96,6 @@ def chat(req: ChatRequest):
 
     context = "\n\n---\n\n".join(context_blocks)
 
-    # Full inventory of the archive, grouped by course, for broad questions vector search
-    # alone can't answer (e.g. "what courses do I have") — chunk similarity search will
-    # never surface this, since the answer isn't textually similar to any single chunk.
-    all_metadatas = collection.get(include=["metadatas"])["metadatas"]
-    courses = {}
-    for m in all_metadatas:
-        course = m.get("course", "Uncategorized")
-        fname = m.get("source", "Unknown file")
-        courses.setdefault(course, set()).add(fname)
-
-    archive_lines = []
-    for course in sorted(courses.keys()):
-        archive_lines.append(f"Course: {course}")
-        for fname in sorted(courses[course]):
-            archive_lines.append(f"  - {fname}")
-    archive_file_list = "\n".join(archive_lines) if archive_lines else "(archive is empty)"
-
     system_prompt = (
         "You are Youssef's engineering tutor and AI assistant. You have three sources of knowledge: "
         "your own general knowledge, a full list of files in Youssef's course archive, and specific "
@@ -126,7 +130,7 @@ def chat(req: ChatRequest):
     )
 
     user_prompt = (
-        f"Full archive structure (organized by course):\n{archive_file_list}\n\n"
+        f"Full archive structure (organized by course):\n{ARCHIVE_FILE_LIST}\n\n"
         f"Most relevant excerpts for this specific question (may or may not be relevant):\n{context}\n\n"
         f"Question: {user_query}"
     )
@@ -142,7 +146,10 @@ def chat(req: ChatRequest):
             *history,
             {"role": "user", "content": user_prompt}
         ],
-        "stream": False
+        "stream": False,
+        "options": {
+            "num_ctx": 8192
+        }
     }
 
     try:
