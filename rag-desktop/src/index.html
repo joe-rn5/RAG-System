@@ -5,19 +5,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>College Archive Assistant</title>
 
-    <!-- MathJax Configuration -->
+    <!-- Markdown Parser Library -->
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+
+    <!-- MathJax for LaTeX Equation Rendering -->
+    <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
+    <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
     <script>
         window.MathJax = {
             tex: {
                 inlineMath: [['$', '$'], ['\\(', '\\)']],
                 displayMath: [['$$', '$$'], ['\\[', '\\]']]
-            }
+            },
+            svg: { fontCache: 'global' }
         };
     </script>
-    <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
-
-    <!-- Markdown Parser Library -->
-    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 
     <style>
         :root {
@@ -51,13 +53,13 @@
             width: 8px;
             height: 8px;
             border-radius: 50%;
-            background-color: #f59e0b; /* amber = starting up */
+            background-color: #f59e0b;
             display: inline-block;
             transition: background-color 0.3s;
         }
 
         #status-dot.ready {
-            background-color: #22c55e; /* green = ready */
+            background-color: #22c55e;
         }
 
         #status-text {
@@ -125,6 +127,46 @@
             margin-bottom: 6px;
         }
 
+        .message.assistant code {
+            background-color: #334155;
+            padding: 2px 4px;
+            border-radius: 4px;
+            font-family: 'Courier New', monospace;
+        }
+
+        .message.assistant pre {
+            background-color: #334155;
+            padding: 12px;
+            border-radius: 8px;
+            overflow-x: auto;
+        }
+
+        .message.assistant pre code {
+            background-color: transparent;
+            padding: 0;
+        }
+
+        .message.assistant strong {
+            color: #f8fafc;
+            font-weight: 600;
+        }
+
+
+        .loading-spinner {
+            display: inline-block;
+            width: 20px;
+            height: 20px;
+            border: 3px solid #334155;
+            border-top: 3px solid #38bdf8;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
         #input-container {
             display: flex;
             gap: 12px;
@@ -172,6 +214,14 @@
             background-color: #334155;
             cursor: not-allowed;
         }
+
+        .sources {
+            margin-top: 10px;
+            font-size: 0.8rem;
+            color: #94a3b8;
+            border-top: 1px solid #334155;
+            padding-top: 8px;
+        }
     </style>
 </head>
 <body>
@@ -182,7 +232,7 @@
     </h2>
     <div id="chat-container">
         <div class="message assistant">
-            <p>Hey there, Youssef! 👋 I'm ready to help you navigate your notes, break down engineering concepts, or look up exact file paths with structured summaries and equations.</p>
+            <p>Hey there, Youssef! 👋 I'm ready to help you navigate your notes, break down engineering concepts, or look up exact file paths with structured summaries .</p>
         </div>
     </div>
 
@@ -195,6 +245,7 @@
         const BACKEND_URL = "http://127.0.0.1:8000";
         let backendReady = false;
         let messages = [];
+        let isProcessing = false;
 
         function setReady() {
             if (backendReady) return;
@@ -216,14 +267,13 @@
                     return;
                 }
             } catch (e) {
-                // backend not up yet, keep waiting
+                // backend not up yet
             }
             setTimeout(pollBackend, 1000);
         }
 
         pollBackend();
 
-        // Enable Cmd+ / Cmd- zooming natively
         document.addEventListener('keydown', function(e) {
             if (e.metaKey || e.ctrlKey) {
                 const root = document.documentElement;
@@ -238,34 +288,34 @@
             }
         });
 
-        function typeText(element, text, onDone) {
-            element.innerHTML = '';
-            const textNode = document.createElement('span');
-            element.appendChild(textNode);
-            let i = 0;
-            const speed = 12; // ms per character — lower is faster
+        async function renderMarkdown(element, markdownText) {
+            marked.setOptions({
+                breaks: true,
+                gfm: true,
+                headerIds: false,
+                mangle: false
+            });
+
+            element.innerHTML = marked.parse(markdownText);
+
+            // Trigger MathJax to typeset newly rendered math elements
+            if (window.MathJax && window.MathJax.typesetPromise) {
+                await window.MathJax.typesetPromise([element]);
+            }
+
             const container = document.getElementById('chat-container');
-
-            const interval = setInterval(() => {
-                // Reveal a few characters per tick for long replies so it doesn't drag
-                const step = text.length > 400 ? 3 : 1;
-                textNode.textContent += text.slice(i, i + step);
-                i += step;
-                container.scrollTop = container.scrollHeight;
-
-                if (i >= text.length) {
-                    clearInterval(interval);
-                    if (onDone) onDone();
-                }
-            }, speed);
+            container.scrollTop = container.scrollHeight;
         }
 
         async function sendMessage() {
-            if (!backendReady) return;
+            if (!backendReady || isProcessing) return;
+
             const input = document.getElementById('chat-input');
             const container = document.getElementById('chat-container');
             const question = input.value.trim();
             if (!question) return;
+
+            isProcessing = true;
 
             const userMsg = document.createElement('div');
             userMsg.className = 'message user';
@@ -278,7 +328,7 @@
 
             const aiMsg = document.createElement('div');
             aiMsg.className = 'message assistant';
-            aiMsg.innerHTML = '<p>Thinking...</p>';
+            aiMsg.innerHTML = '<div class="loading-spinner"></div><p style="margin-left: 10px; display: inline;">Thinking...</p>';
             container.appendChild(aiMsg);
             container.scrollTop = container.scrollHeight;
 
@@ -289,26 +339,35 @@
                     body: JSON.stringify({ messages: messages })
                 });
 
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+
                 const data = await response.json();
                 messages.push({ role: "assistant", content: data.reply });
 
-                typeText(aiMsg, data.reply, () => {
-                    aiMsg.innerHTML = marked.parse(data.reply);
-                    if (window.MathJax) {
-                        MathJax.typesetPromise([aiMsg]).then(() => {
-                            container.scrollTop = container.scrollHeight;
-                        });
-                    }
-                });
+                await renderMarkdown(aiMsg, data.reply);
+
+                if (data.sources && data.sources.length > 0) {
+                    const sourcesDiv = document.createElement('div');
+                    sourcesDiv.className = 'sources';
+                    sourcesDiv.innerHTML = '<strong>Sources:</strong> ' + data.sources.join(', ');
+                    aiMsg.appendChild(sourcesDiv);
+                }
+
             } catch (error) {
+                console.error('Error:', error);
                 aiMsg.innerHTML = '<p style="color: #f87171;">Oops! Couldn\'t reach the local backend server. Make sure your Python backend is running.</p>';
+            } finally {
+                isProcessing = false;
+                container.scrollTop = container.scrollHeight;
             }
         }
 
         document.addEventListener('DOMContentLoaded', () => {
             const input = document.getElementById('chat-input');
             input.addEventListener('keydown', function(event) {
-                if (event.key === 'Enter') {
+                if (event.key === 'Enter' && !event.shiftKey) {
                     event.preventDefault();
                     sendMessage();
                 }
