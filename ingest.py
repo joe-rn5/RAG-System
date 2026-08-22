@@ -6,7 +6,7 @@ from pathlib import Path
 import fitz  # PyMuPDF
 import chromadb
 
-DATA_DIR = "/Users/youssef_ramadan/My Files/College Archive"
+DATA_DIR = "/Users/youssef_ramadan/Library/CloudStorage/OneDrive-AlexandriaUniversity/College Archive"
 
 BASE_DIR = Path.home() / "Documents" / "RAG-System-Data"
 BASE_DIR.mkdir(parents=True, exist_ok=True)
@@ -69,6 +69,8 @@ def main():
     chunk_id = 0
     for pdf_path in pdf_files:
         filename = os.path.basename(pdf_path)
+        # The immediate parent folder is treated as the course name — e.g.
+        # "College Archive/Systems Programming/lect08-week7.pdf" -> course = "Systems Programming"
         rel_path = os.path.relpath(pdf_path, DATA_DIR)
         course_name = os.path.dirname(rel_path) or "Uncategorized"
         print(f"Processing {filename} (course: {course_name})...")
