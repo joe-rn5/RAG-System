@@ -6,15 +6,17 @@ from pathlib import Path
 import fitz  # PyMuPDF
 import chromadb
 
+# [span_1](start_span)[span_1](end_span)
 DATA_DIR = "/Users/youssef_ramadan/Library/CloudStorage/OneDrive-AlexandriaUniversity/College Archive"
 
 BASE_DIR = Path.home() / "Documents" / "RAG-System-Data"
 BASE_DIR.mkdir(parents=True, exist_ok=True)
 CHROMA_PATH = str(BASE_DIR / "chroma_db")
 
-CHUNK_SIZE = 500
-CHUNK_OVERLAP = 50
-EMBED_MODEL = "all-minilm"  # run `ollama pull all-minilm` first
+# Updated for better math/proof retention
+CHUNK_SIZE = 1200
+CHUNK_OVERLAP = 150
+EMBED_MODEL = "all-minilm"
 
 
 def get_embedding(text):
@@ -69,11 +71,9 @@ def main():
     chunk_id = 0
     for pdf_path in pdf_files:
         filename = os.path.basename(pdf_path)
-        # Course = first two path segments (e.g. "TERM 6" + "Microprocessors Systems"),
-        # ignoring any deeper sub-organization like "Lectures"/"Notes"/"Courses" so the
-        # same course doesn't get fragmented into several fake "courses".
+
         rel_path = os.path.relpath(pdf_path, DATA_DIR)
-        parts = Path(rel_path).parts[:-1]  # directory parts only, excluding the filename
+        parts = Path(rel_path).parts[:-1]
         if len(parts) >= 2:
             course_name = f"{parts[0]} - {parts[1]}"
         elif len(parts) == 1:
