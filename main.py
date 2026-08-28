@@ -73,7 +73,7 @@ def get_embedding(text):
         data=json.dumps(req_data).encode("utf-8"),
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(req_obj) as response:
+    with urllib.request.urlopen(req_obj, timeout=30) as response:
         body = json.loads(response.read().decode("utf-8"))
         return body["embedding"]
 
@@ -121,7 +121,7 @@ def get_standalone_query(messages: List[Message]):
             data=json.dumps(req_data).encode('utf-8'),
             headers={'Content-Type': 'application/json'}
         )
-        with urllib.request.urlopen(req_obj) as response:
+        with urllib.request.urlopen(req_obj, timeout=30) as response:
             res_body = json.loads(response.read().decode('utf-8'))
             content = res_body.get("message", {}).get("content", "{}")
             content = content.replace("```json", "").replace("```", "").strip()
@@ -271,7 +271,7 @@ def chat(req: ChatRequest):
             data=json.dumps(req_data).encode('utf-8'),
             headers={'Content-Type': 'application/json'}
         )
-        with urllib.request.urlopen(req_obj) as response:
+        with urllib.request.urlopen(req_obj, timeout=120) as response:
             res_body = json.loads(response.read().decode('utf-8'))
             reply = res_body.get("message", {}).get("content", "Sorry, I couldn't generate a response.")
             reply = clean_latex_syntax(reply)
