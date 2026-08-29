@@ -29,22 +29,47 @@ EMBED_MODEL = "all-minilm"
 CHAT_MODEL = "qwen2.5-coder:7b"
 REWRITE_MODEL = "qwen2.5:1.5b"  # Fast model for query rewriting
 
+# Keep both models resident in memory between requests. Without this, Ollama
+# can unload a model after its default idle window and pay full reload cost
+# on your next message — explicit and generous here removes that risk.
+KEEP_ALIVE = "30m"
+
 # --- Relevance filtering ---
-# ChromaDB's n_results=8 ALWAYS returns 8 chunks, even when nothing in the
-# archive is actually close to the question — it returns "the 8 least-bad
-# matches," not "8 relevant matches." Without a cutoff, irrelevant chunks
-# (wrong course entirely) get shown as "sources" and fed to the model as if
-# they were real context, which is what caused the RB Trees -> branch
+# ChromaDB's n_results ALWAYS returns that many chunks, even when nothing in
+# the archive is actually close to the question — it returns "the N
+# least-bad matches," not "N relevant matches." Without a cutoff, irrelevant
+# chunks (wrong course entirely) get shown as "sources" and fed to the model
+# as if they were real context, which is what caused the RB Trees -> branch
 # prediction mixup.
 #
-# HOW TO TUNE THIS: the console now prints every retrieved distance on each
+# HOW TO TUNE THIS: the console prints every retrieved distance on each
 # request. Ask a question you KNOW has good matching notes and note the
 # distance of the good chunks. Ask something you know ISN'T in your archive
 # and note those distances. Set MAX_RELEVANT_DISTANCE between the two —
-# below the good numbers, above the bad ones. Start with the default below
-# and adjust from your own printed numbers; there's no universal correct
-# value, it depends on your embedding model and content.
+# below the good numbers, above the bad ones.
 MAX_RELEVANT_DISTANCE = 1.0
+
+# Fewer chunks = less text to prefill before generation starts = faster
+# first token. Dropped from 8 to 5 — the distance filter above already
+# strips genuinely irrelevant ones, so this mostly trims marginal matches.
+N_RESULTS = 5
+
+# Skip the query-rewrite LLM call (a full extra round-trip) when the current
+# message doesn't show signs of depending on prior context. Short messages
+# and messages containing a pronoun are the cases that actually need
+# rewriting; a long, already-specific question doesn't. This is a heuristic,
+# not a guarantee — it can occasionally be wrong in either direction — but
+# it removes a whole model call for the common case where it wasn't needed.
+_PRONOUN_WORDS = {"it", "that", "this", "them", "those", "these", "he", "she", "they", "its"}
+
+
+def _needs_rewrite(current_query: str) -> bool:
+    words = re.findall(r"[a-zA-Z']+", current_query.lower())
+    if len(words) <= 6:
+        return True
+    if any(w in _PRONOUN_WORDS for w in words):
+        return True
+    return False
 
 
 def build_archive_file_list():
@@ -67,7 +92,7 @@ ARCHIVE_FILE_LIST = build_archive_file_list()
 
 
 def get_embedding(text):
-    req_data = {"model": EMBED_MODEL, "prompt": text}
+    req_data = {"model": EMBED_MODEL, "prompt": text, "keep_alive": KEEP_ALIVE}
     req_obj = urllib.request.Request(
         "http://localhost:11434/api/embeddings",
         data=json.dumps(req_data).encode("utf-8"),
@@ -90,11 +115,16 @@ class ChatRequest(BaseModel):
 def get_standalone_query(messages: List[Message]):
     current_query = messages[-1].content
 
-    # BYPASS: If this is the first message in the chat, skip the rewrite model entirely!
+    # BYPASS 1: first message in the chat — nothing to resolve against.
     if len(messages) <= 1:
         return current_query
 
-    # Otherwise, use the fast 1.5B model to rewrite the context
+    # BYPASS 2: message doesn't look like it depends on prior context —
+    # skip the extra LLM round-trip entirely.
+    if not _needs_rewrite(current_query):
+        return current_query
+
+    # Otherwise, use the fast 1.5B model to rewrite the query
     history_text = "\n".join([f"{m.role}: {m.content}" for m in messages[:-1]])
     prompt = (
         "Given the conversation history, rewrite the latest question into a standalone query. "
@@ -109,6 +139,7 @@ def get_standalone_query(messages: List[Message]):
             {"role": "user", "content": f"History:\n{history_text}\n\nLatest question: {current_query}"}
         ],
         "stream": False,
+        "keep_alive": KEEP_ALIVE,
         "options": {
             "num_ctx": 2048,
             "temperature": 0.0
@@ -201,7 +232,7 @@ def chat(req: ChatRequest):
     query_embedding = get_embedding(search_query)
     results = collection.query(
         query_embeddings=[query_embedding],
-        n_results=8,
+        n_results=N_RESULTS,
         include=["documents", "metadatas", "distances"],
     )
 
@@ -238,6 +269,11 @@ def chat(req: ChatRequest):
         "question. If the excerpts say '(no sufficiently relevant excerpts found)' or are clearly about "
         "a different topic, ignore them completely and answer from your own knowledge instead — do not "
         "force an unrelated excerpt into your answer just because it was retrieved.\n"
+        "- CRITICAL: never say 'I don't have information' or apologize for lacking data on a well-known "
+        "academic or technical topic. If the archive excerpts don't help, that means you should answer "
+        "fully from your own general knowledge instead — not that the answer doesn't exist. Only say you "
+        "genuinely don't know if the question is about something specific to Youssef's personal notes "
+        "that a general AI would have no way of knowing (e.g. his own grades, his own schedule).\n"
         "- If the question is general or trivial and unrelated to the archive, just answer from your own "
         "knowledge.\n\n"
         "Structure your answer cleanly using headings (### Title), paragraphs, and bullet points where it helps."
@@ -249,7 +285,16 @@ def chat(req: ChatRequest):
         f"Question: {user_query}"
     )
 
-    history = [{"role": m.role, "content": m.content} for m in req.messages[:-1]]
+    # Cap history length. Without this, a long conversation eventually grows
+    # large enough (combined with the archive listing + retrieved excerpts
+    # resent on every turn) to exceed num_ctx — and when that happens, Ollama
+    # silently drops content from the FRONT of the context, which can mean
+    # your own system prompt gets truncated away. The model then behaves as
+    # if it has no instructions and no archive at all, which is exactly the
+    # "I don't have any context" failure this was causing.
+    MAX_HISTORY_MESSAGES = 8  # last 4 exchanges
+    trimmed_messages = req.messages[:-1][-MAX_HISTORY_MESSAGES:]
+    history = [{"role": m.role, "content": m.content} for m in trimmed_messages]
 
     req_data = {
         "model": CHAT_MODEL,
@@ -259,8 +304,9 @@ def chat(req: ChatRequest):
             {"role": "user", "content": user_prompt}
         ],
         "stream": False,
+        "keep_alive": KEEP_ALIVE,
         "options": {
-            "num_ctx": 4096,
+            "num_ctx": 8192,
             "temperature": 0.1
         }
     }
