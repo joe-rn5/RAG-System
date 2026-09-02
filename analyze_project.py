@@ -63,7 +63,7 @@ TEST_QUERIES = [
 # Set True to replace real course names with generic labels (Course 1, Course 2...)
 # in the chunks-per-course chart — useful for sharing publicly without exposing
 # your actual course names.
-ANONYMIZE_COURSE_NAMES = True
+ANONYMIZE_COURSE_NAMES = False
 
 DARK_BG = "#0f172a"
 ACCENT = "#38bdf8"

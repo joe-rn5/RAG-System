@@ -2,25 +2,39 @@ import os
 import glob
 import json
 import urllib.request
+import re
 from pathlib import Path
-import fitz  # PyMuPDF
+import pymupdf
 import chromadb
+import pytesseract
+from PIL import Image
+import io
 
-# [span_1](start_span)[span_1](end_span)
 DATA_DIR = "/Users/youssef_ramadan/Library/CloudStorage/OneDrive-AlexandriaUniversity/College Archive"
 
 BASE_DIR = Path.home() / "Documents" / "RAG-System-Data"
 BASE_DIR.mkdir(parents=True, exist_ok=True)
 CHROMA_PATH = str(BASE_DIR / "chroma_db")
 
-# Updated for better math/proof retention
-CHUNK_SIZE = 1200
-CHUNK_OVERLAP = 150
+CHUNK_SIZE = 600
+CHUNK_OVERLAP = 100
 EMBED_MODEL = "all-minilm"
 
 
+def clean_text_for_embedding(text):
+    # Remove control characters and non-printable unicode artifacts
+    text = re.sub(r'[\x00-\x1f\x7f-\x9f]', '', text)
+    # Collapse multiple spaces/newlines into clean single spaces
+    text = re.sub(r'\s+', ' ', text).strip()
+    return text
+
+
 def get_embedding(text):
-    req_data = {"model": EMBED_MODEL, "prompt": text}
+    clean_prompt = clean_text_for_embedding(text)
+    if len(clean_prompt) > 2000:
+        clean_prompt = clean_prompt[:2000]
+
+    req_data = {"model": EMBED_MODEL, "prompt": clean_prompt}
     req_obj = urllib.request.Request(
         "http://localhost:11434/api/embeddings",
         data=json.dumps(req_data).encode("utf-8"),
@@ -29,15 +43,6 @@ def get_embedding(text):
     with urllib.request.urlopen(req_obj) as response:
         body = json.loads(response.read().decode("utf-8"))
         return body["embedding"]
-
-
-def extract_text_from_pdf(path):
-    doc = fitz.open(path)
-    text = ""
-    for page in doc:
-        text += page.get_text("text") + "\n"
-    doc.close()
-    return text
 
 
 def chunk_text(text, chunk_size=CHUNK_SIZE, overlap=CHUNK_OVERLAP):
@@ -74,27 +79,44 @@ def main():
 
         rel_path = os.path.relpath(pdf_path, DATA_DIR)
         parts = Path(rel_path).parts[:-1]
+
         if len(parts) >= 2:
             course_name = f"{parts[0]} - {parts[1]}"
         elif len(parts) == 1:
             course_name = parts[0]
         else:
             course_name = "Uncategorized"
+
         print(f"Processing {filename} (course: {course_name})...")
         try:
-            text = extract_text_from_pdf(pdf_path)
-            chunks = chunk_text(text)
-            for chunk in chunks:
-                if not chunk.strip():
-                    continue
-                embedding = get_embedding(chunk)
-                collection.add(
-                    ids=[f"chunk_{chunk_id}_{filename}"],
-                    embeddings=[embedding],
-                    documents=[chunk],
-                    metadatas=[{"source": filename, "course": course_name}],
-                )
-                chunk_id += 1
+            doc = pymupdf.open(pdf_path)
+            for page_num, page in enumerate(doc):
+                page_text = page.get_text("text").strip()
+                if len(page_text) < 20:
+                    pix = page.get_pixmap(dpi=150)
+                    img_data = pix.tobytes("png")
+                    img = Image.open(io.BytesIO(img_data))
+                    page_text = pytesseract.image_to_string(img).strip()
+
+                page_text = page_text.encode('utf-8', 'ignore').decode('utf-8')
+
+                chunks = chunk_text(page_text)
+                for chunk in chunks:
+                    if not chunk.strip():
+                        continue
+                    try:
+                        embedding = get_embedding(chunk)
+                        collection.add(
+                            ids=[f"chunk_{chunk_id}_{filename}_p{page_num}"],
+                            embeddings=[embedding],
+                            documents=[chunk],
+                            metadatas=[{"source": filename, "course": course_name}],
+                        )
+                        chunk_id += 1
+                    except Exception as emb_err:
+                        # Silently skip any lingering bad chunks to keep the pipeline moving
+                        continue
+            doc.close()
         except Exception as e:
             print(f"Error processing {filename}: {e}")
 
