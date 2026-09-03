@@ -1,28 +1,3 @@
-"""
-analyze_project.py — measures your actual RAG-System project and produces
-real plots + a written report. No fabricated numbers: everything here is
-computed from your live ChromaDB, your running backend, and Ollama itself.
-
-REQUIREMENTS (install once):
-    pip install matplotlib requests psutil
-
-BEFORE RUNNING:
-    1. Make sure python3 main.py is running in another terminal (needed for
-       the latency benchmark — the archive/model sections work without it).
-    2. Make sure Ollama is running with your models loaded.
-
-RUN:
-    python3 analyze_project.py
-
-OUTPUT:
-    analysis_output/
-        chunks_per_course.png
-        chunk_length_distribution.png
-        latency_per_query.png
-        model_memory.png
-        PERFORMANCE_ANALYSIS.md   <- the actual "separate file" with real numbers
-"""
-
 import json
 import os
 import statistics
@@ -96,14 +71,30 @@ def analyze_archive():
 
     client = chromadb.PersistentClient(path=CHROMA_PATH)
     collection = client.get_or_create_collection("course_notes")
-    data = collection.get(include=["metadatas", "documents"])
-
-    metadatas = data["metadatas"]
-    documents = data["documents"]
+    
+    # Paginate through ChromaDB to avoid SQLite "too many SQL variables" limits with 99k+ chunks
+    metadatas = []
+    documents = []
+    limit = 5000
+    offset = 0
+    
+    while True:
+        result = collection.get(limit=limit, offset=offset, include=["metadatas", "documents"])
+        batch_meta = result.get("metadatas", [])
+        batch_docs = result.get("documents", [])
+        if not batch_meta:
+            break
+        metadatas.extend(batch_meta)
+        documents.extend(batch_docs)
+        if len(batch_meta) < limit:
+            break
+        offset += limit
 
     chunks_per_course = {}
     files_per_course = {}
     for m in metadatas:
+        if not m:
+            continue
         course = m.get("course", "Uncategorized")
         source = m.get("source", "unknown")
         chunks_per_course[course] = chunks_per_course.get(course, 0) + 1
@@ -228,7 +219,6 @@ def get_ollama_model_memory():
 
 def plot_model_memory(models, output_dir):
     names = [m["name"] for m in models]
-    # Parse the raw size strings ollama ps prints, e.g. "4.7 GB"
     sizes = []
     for m in models:
         raw = m["size_raw"].upper().replace("GB", "").strip()

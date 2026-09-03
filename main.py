@@ -21,6 +21,7 @@ app.add_middleware(
 
 BASE_DIR = Path.home() / "Documents" / "RAG-System-Data"
 CHROMA_PATH = str(BASE_DIR / "chroma_db")
+ARCHIVE_LIST_CACHE = BASE_DIR / "archive_file_list.json"
 
 client = chromadb.PersistentClient(path=CHROMA_PATH)
 collection = client.get_or_create_collection("course_notes")
@@ -72,23 +73,116 @@ def _needs_rewrite(current_query: str) -> bool:
     return False
 
 
-def build_archive_file_list():
-    all_metadatas = collection.get(include=["metadatas"])["metadatas"]
-    courses = {}
-    for m in all_metadatas:
-        course = m.get("course", "Uncategorized")
-        fname = m.get("source", "Unknown file")
-        courses.setdefault(course, set()).add(fname)
+def build_archive_file_list_from_chromadb():
+    """Fallback only — slow at large scale. Paginates through every chunk's
+    metadata directly. Used only if ingest.py hasn't produced a cache file
+    yet (e.g. a database that predates this caching change)."""
+    metadatas = []
+    limit = 5000
+    offset = 0
 
-    archive_lines = []
-    for course in sorted(courses.keys()):
-        archive_lines.append(f"Course: {course}")
-        for fname in sorted(courses[course]):
-            archive_lines.append(f"  - {fname}")
-    return "\n".join(archive_lines) if archive_lines else "(archive is empty)"
+    while True:
+        result = collection.get(limit=limit, offset=offset, include=["metadatas"])
+        batch = result.get("metadatas", [])
+        if not batch:
+            break
+        metadatas.extend(batch)
+        if len(batch) < limit:
+            break
+        offset += limit
+
+    archive_map = {}
+    for meta in metadatas:
+        if not meta:
+            continue
+        course = meta.get("course", "Uncategorized")
+        source = meta.get("source", "Unknown")
+        archive_map.setdefault(course, set()).add(source)
+
+    return {course: sorted(files) for course, files in archive_map.items()}
 
 
-ARCHIVE_FILE_LIST = build_archive_file_list()
+def format_archive_map(archive_map: dict) -> str:
+    archive_str = ""
+    for course, files in sorted(archive_map.items()):
+        archive_str += f"\nCourse: {course}\n"
+        for file in files:
+            archive_str += f"  - {file}\n"
+    return archive_str
+
+
+def load_archive_file_list():
+    # Fast path: ingest.py already built this file — read it directly.
+    # This is what actually fixes the startup delay at large archive sizes;
+    # the old version re-queried every chunk's metadata from ChromaDB on
+    # every single backend launch, which scaled with total chunk count
+    # (fine at hundreds of chunks, very noticeable at 99,000+).
+    if ARCHIVE_LIST_CACHE.exists():
+        try:
+            with open(ARCHIVE_LIST_CACHE) as f:
+                archive_map = json.load(f)
+            print(f"Loaded archive listing from cache ({ARCHIVE_LIST_CACHE})")
+            return format_archive_map(archive_map)
+        except Exception as e:
+            print(f"Failed to read archive cache, falling back to live query: {e}")
+
+    # Slow path: no cache yet (e.g. database built before this change existed).
+    print("No archive cache found — building it from ChromaDB directly (slower, one-time).")
+    archive_map = build_archive_file_list_from_chromadb()
+    return format_archive_map(archive_map)
+
+
+ARCHIVE_FILE_LIST = load_archive_file_list()
+
+# Official curriculum, transcribed from the Alexandria University CCE bylaws
+# (Faculty of Engineering, Specialized Scientific Programs, 2020). This is
+# authoritative for "what courses am I supposed to take" and prerequisite
+# questions — distinct from ARCHIVE_FILE_LIST, which only reflects what's
+# actually been indexed from personal notes and can use different naming.
+#
+# Term <-> Level mapping (the archive's folders use "TERM N", the bylaws use
+# "Level"): Level 0 = Terms 1-2, Level 1 = Terms 3-4, Level 2 = Terms 5-6,
+# Level 3 = Terms 7-8, Level 4 = Terms 9-10. Odd term = Fall, even term = Spring.
+CCE_CURRICULUM = """
+OFFICIAL CURRICULUM — Computer & Communication Engineering (CCE),
+Alexandria University Faculty of Engineering, Specialized Scientific
+Programs bylaws (2020). Term <-> Level: Level 0 = Terms 1-2, Level 1 =
+Terms 3-4, Level 2 = Terms 5-6, Level 3 = Terms 7-8, Level 4 = Terms 9-10.
+Odd term = Fall, even term = Spring.
+
+LEVEL 0 (Terms 1-2)
+Term 1 (Fall): EMP016 Mathematics-1 (3cr), EMP026 Mechanics-1 (3cr), EMP036 Physics-1 (3cr), EMP046 Engineering Drawing-1 (3cr), CHE016 Engineering Chemistry (3cr), CSE016 Computers & Programming (2cr), HUM021 History of Engineering & Technology (2cr)
+Term 2 (Spring): EMP017 Mathematics-2 (3cr), EMP027 Mechanics-2 (3cr), EMP037 Physics-2 (3cr), EMP047 Engineering Drawing-2 (3cr), PED016 Principles of Manufacturing Engineering (2cr), HUM011 English Language (1cr)
+
+LEVEL 1 (Terms 3-4)
+Term 3 (Fall): EMPx17 Linear Algebra (3cr), CSE126 Programming-I (3cr), CSE117 Modern Physics (3cr), EEP116 Electrical Circuits (3cr), CSE116 Discrete Structures for Computing (3cr), TRNx21 Technical Writing (2cr)
+Term 4 (Spring): EMP116 Differential Equations (3cr), CSE127 Data Structures-I (3cr), EEC116 Analysis of Electrical Circuits (3cr), CSE136 Digital Logic Circuits-I (3cr), EMPx19 Probability & Statistics (3cr), HUMx73 Critical Thinking (2cr)
+
+LEVEL 2 (Terms 5-6)
+Term 5 (Fall): CSE246 Control Systems (3cr), EEC276 Signals and Systems (3cr), EEC236 Electronic Circuit Analysis (3cr), CSE236 Digital Logic Circuits-II (3cr), CSE226 Programming-II (3cr), HUMxE1 General Culture (2cr)
+Term 6 (Spring): CSE227 Data Structures-II (3cr), EEC277 Digital Signal Processing (3cr), CSE266 Systems Programming (3cr), CSE238 Microprocessors Systems (3cr), CSE237 Computer Organization (3cr)
+
+LEVEL 3 (Terms 7-8)
+Term 7 (Fall): EEC386 Analog Communication Theory (3cr), CSE326 Analysis and Design of Algorithms (3cr), CSE366 Operating Systems (3cr), CCE3E1 Elective-1 (3cr), CSE376 Database Systems (3cr), HUMx32 Law and Engineering Ethics (2cr)
+Term 8 (Spring): CCE3E2 Elective-2 (3cr), EEC346 Embedded Systems (3cr), EEC387 Digital Communications (3cr), CSE336 Computer Networks (3cr), BUS342 Entrepreneurship (2cr), HUMxE2 Contemporary Issues (2cr)
+
+LEVEL 4 (Terms 9-10)
+Term 9 (Fall): EEC486 Communication Systems (3cr), CSE327 Software Engineering (3cr), CCE4E3 Elective-3 (3cr), CCE4E4 Elective-4 (3cr), CCE401 Senior Project-I (3cr)
+Term 10 (Spring): CSE468 Computer and Network Security (3cr), CSE469 Net-Centric Computing (3cr), CCE4E5 Elective-5 (3cr), CCE4E6 Elective-6 (3cr), CCE402 Senior Project-II (3cr)
+
+OPTIONAL ARTIFICIAL INTELLIGENCE CONCENTRATION (CCE students only): requires
+2 mandatory courses (CSE359 Introduction to Machine Learning, CSE356
+Artificial Intelligence) plus any 5 of: CSE456 Natural Language Processing,
+CSE459 Deep Learning, EEC496 Speech Processing, CSE458 Sensors and
+Intelligent Systems, EEC476 Adaptive Signal Processing and AI, CSE476 Data
+Mining, CSE358 Computer Vision, CSE357 Pattern Recognition.
+
+Key prerequisite chains worth knowing: CSE237 Computer Organization needs
+CSE136 + CSE126. CSE238 Microprocessors Systems needs CSE236. CSE266
+Systems Programming needs CSE126. CSE326 Analysis and Design of Algorithms
+needs CSE227. CSE366 Operating Systems needs CSE126 + CSE237. CCE401 Senior
+Project-I requires completion of 115 credit hours.
+""".strip()
 
 
 def get_embedding(text):
@@ -98,7 +192,7 @@ def get_embedding(text):
         data=json.dumps(req_data).encode("utf-8"),
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(req_obj, timeout=30) as response:
+    with urllib.request.urlopen(req_obj, timeout=300) as response:
         body = json.loads(response.read().decode("utf-8"))
         return body["embedding"]
 
@@ -259,12 +353,20 @@ def chat(req: ChatRequest):
     context = "\n\n---\n\n".join(context_blocks) if context_blocks else "(no sufficiently relevant excerpts found)"
 
     system_prompt = (
-        "You are an engineering tutor and AI assistant. You have three sources of knowledge: "
-        "your own general knowledge, a full list of files in the course archive, and specific "
+        "You are an engineering tutor and AI assistant. You have four sources of knowledge: "
+        "your own general knowledge, the OFFICIAL CCE curriculum (the required courses per the "
+        "university bylaws), a full list of files in Youssef's personal course archive, and specific "
         "excerpts retrieved for this particular question (given as context below).\n\n"
         "How to use them:\n"
-        "- The archive is organized by course: each file's course is the folder it lives in. When asked "
-        "a broad question about the archive itself, answer using the FULL ARCHIVE STRUCTURE below.\n"
+        "- For questions about which courses are required, what a term/level contains, or course "
+        "prerequisites, use the OFFICIAL CCE CURRICULUM — it's authoritative for this, not the archive "
+        "listing or retrieved excerpts.\n"
+        "- The personal archive is organized by course: each file's course is the folder it lives in. "
+        "Archive folder names (e.g. 'TERM 6 - Systems Programming') may not always exactly match the "
+        "official course name (e.g. 'CSE266 Systems Programming') — treat them as referring to the same "
+        "course when they clearly correspond, using the Term<->Level mapping given in the curriculum. "
+        "When asked what's actually in the personal archive (not what's officially required), use the "
+        "ARCHIVE STRUCTURE below.\n"
         "- If asked about specific content, use the excerpts ONLY if they are actually relevant to the "
         "question. If the excerpts say '(no sufficiently relevant excerpts found)' or are clearly about "
         "a different topic, ignore them completely and answer from your own knowledge instead — do not "
@@ -280,7 +382,8 @@ def chat(req: ChatRequest):
     )
 
     user_prompt = (
-        f"Full archive structure (organized by course):\n{ARCHIVE_FILE_LIST}\n\n"
+        f"OFFICIAL CCE CURRICULUM:\n{CCE_CURRICULUM}\n\n"
+        f"Full personal archive structure (organized by course):\n{ARCHIVE_FILE_LIST}\n\n"
         f"Most relevant excerpts for this specific question (may or may not be relevant):\n{context}\n\n"
         f"Question: {user_query}"
     )

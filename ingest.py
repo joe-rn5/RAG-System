@@ -15,6 +15,7 @@ DATA_DIR = "/Users/youssef_ramadan/Library/CloudStorage/OneDrive-AlexandriaUnive
 BASE_DIR = Path.home() / "Documents" / "RAG-System-Data"
 BASE_DIR.mkdir(parents=True, exist_ok=True)
 CHROMA_PATH = str(BASE_DIR / "chroma_db")
+ARCHIVE_LIST_CACHE = BASE_DIR / "archive_file_list.json"
 
 CHUNK_SIZE = 600
 CHUNK_OVERLAP = 100
@@ -73,6 +74,12 @@ def main():
         print(f"No PDFs found in {DATA_DIR} — add some files first.")
         return
 
+    # Built incrementally as we go — main.py reads this directly at startup
+    # instead of re-querying every chunk's metadata from ChromaDB every time
+    # it launches. At 730 chunks that query was fast enough not to notice;
+    # at 99,000+ chunks it was adding real, visible startup delay.
+    archive_map = {}
+
     chunk_id = 0
     for pdf_path in pdf_files:
         filename = os.path.basename(pdf_path)
@@ -86,6 +93,8 @@ def main():
             course_name = parts[0]
         else:
             course_name = "Uncategorized"
+
+        archive_map.setdefault(course_name, set()).add(filename)
 
         print(f"Processing {filename} (course: {course_name})...")
         try:
@@ -119,6 +128,12 @@ def main():
             doc.close()
         except Exception as e:
             print(f"Error processing {filename}: {e}")
+
+    # Write the cache main.py will read directly at startup
+    serializable_map = {course: sorted(files) for course, files in archive_map.items()}
+    with open(ARCHIVE_LIST_CACHE, "w") as f:
+        json.dump(serializable_map, f, indent=2)
+    print(f"Wrote archive listing cache to {ARCHIVE_LIST_CACHE}")
 
     print(f"Done. Indexed {chunk_id} chunks from {len(pdf_files)} files.")
 
