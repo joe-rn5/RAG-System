@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "rag-desktop",
+  "productName": "College Archive RAG",
   "version": "0.1.0",
   "identifier": "com.yousseframadan.rag-desktop",
   "build": {
@@ -10,7 +10,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "rag-desktop",
+        "title": "College Archive RAG",
         "width": 800,
         "height": 600
       }

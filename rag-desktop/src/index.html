@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>College Archive Assistant</title>
+    <title>College Archive RAG</title>
 
     <!-- Markdown Parser Library -->
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
@@ -150,6 +150,7 @@
         }
         #status-dot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: #e9ad55; box-shadow: 0 0 9px rgba(233,173,85,.35); }
         #status-dot.ready { background: #48d69b; box-shadow: 0 0 9px rgba(72,214,155,.38); }
+        #status-dot.warning { background: #f0b34a; box-shadow: 0 0 9px rgba(240,179,74,.38); }
         #status-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .chat-container {
             min-height: 0;
@@ -278,7 +279,7 @@
             <div class="brand">
                 <div class="brand-mark" aria-hidden="true">C</div>
                 <div class="brand-copy">
-                    <div class="brand-name">College Archive</div>
+                    <div class="brand-name">College Archive RAG</div>
                     <div class="brand-subtitle">Your local study assistant</div>
                 </div>
             </div>
@@ -308,7 +309,7 @@
         <main class="main-panel">
             <header class="topbar">
                 <div>
-                    <div class="topbar-title">College Archive Assistant</div>
+                    <div class="topbar-title">College Archive RAG</div>
                     <div class="topbar-caption">Ask clearly. Learn deeply.</div>
                 </div>
                 <div class="status-pill" title="Local backend and notes index status">
@@ -350,7 +351,7 @@
             <div class="composer-wrap">
                 <form id="chat-form" class="composer">
                     <div class="composer-main">
-                        <label class="sr-only" for="chat-input">Ask the College Archive Assistant</label>
+                        <label class="sr-only" for="chat-input">Ask College Archive RAG</label>
                         <textarea id="chat-input" rows="1" placeholder="Start with a question…" disabled></textarea>
                         <button id="send-btn" type="submit" aria-label="Send question" disabled>↑</button>
                     </div>
@@ -531,6 +532,7 @@
         }
 
         function updateArchiveStatus(sync, indexedChunks) {
+            statusDot.classList.toggle('warning', sync?.state === 'error');
             if (!sync) {
                 statusText.textContent = indexedChunks ? `${indexedChunks.toLocaleString()} note passages ready` : 'Local assistant ready';
                 return;
@@ -541,7 +543,10 @@
             } else if (sync.state === 'checking changes' && pending) {
                 statusText.textContent = `Checking ${pending} archive change${pending === 1 ? '' : 's'}…`;
             } else if (sync.state === 'error') {
-                statusText.textContent = sync.last_error ? `Archive sync issue: ${sync.last_error}` : 'Archive sync issue';
+                const detail = sync.last_error || '';
+                statusText.textContent = /tesseract/i.test(detail)
+                    ? 'Scanned PDFs need Tesseract OCR'
+                    : 'Archive sync issue · see details';
             } else {
                 statusText.textContent = indexedChunks ? `${indexedChunks.toLocaleString()} note passages · archive auto-sync` : 'Local assistant ready';
             }

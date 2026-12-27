@@ -1,4 +1,4 @@
-# College Archive Assistant
+# College Archive RAG
 
 ![Python](https://img.shields.io/badge/python-3.12-blue)
 ![Backend](https://img.shields.io/badge/backend-FastAPI-teal)
@@ -156,11 +156,20 @@ different location, set `RAG_ARCHIVE_DIR` to the archive root, then:
 RAG_ARCHIVE_DIR="/path/to/College Archive" python3 ingest.py
 ```
 
-Watch the console output — it prints each file as it's processed, along
-with the course it was assigned to, and prints an explicit error for any
-file that fails to extract (a common cause: cloud-synced folders like
-OneDrive keeping files as online-only placeholders rather than fully
-downloaded). Re-run this any time you add or change files.
+Use `ingest.py` when you need to create or completely rebuild the initial
+index. After the desktop backend starts, it watches the archive folder every
+30 seconds and incrementally indexes stable new or changed PDFs and removes
+deleted PDFs. It waits for a file's size and modification time to settle
+before indexing, so a PDF being copied is not read halfway through. Keep
+Ollama running; the app uses the existing `all-minilm` embedding model for
+updates. If a PDF cannot be read, the app reports the file in its archive
+sync status and retries on the next pass.
+Scanned pages need the Tesseract OCR executable. On Apple Silicon, the app
+checks `/opt/homebrew/bin/tesseract` directly, which keeps OCR working even
+when macOS launches the app without Homebrew's directory in `PATH`.
+
+Chat history is saved locally in the app on this Mac. The sidebar keeps the
+50 most recent conversations, and you can reopen or delete them there.
 
 ### 3. Run the backend in dev mode
 
@@ -223,14 +232,12 @@ RAG-System/
 - **Latency is dominated by the generation model itself**, not by the
   pipeline around it — a 7B local model producing a long, detailed answer
   is the actual bottleneck. Skipping the rewrite step on simple questions
-  and trimming retrieved context both help modestly, but neither changes
-  this fundamentally; only a smaller generation model (real quality
-  trade-off) or streaming (same total time, much better perceived speed,
-  not yet implemented) would.
+  and trimming retrieved context both help modestly; streaming improves
+  perceived speed but does not reduce total generation time.
 - Follow-up questions still depend on the query-rewrite step correctly
   resolving what a pronoun refers to. It's a heuristic-triggered LLM call,
   not a guarantee — occasionally a vague follow-up won't retrieve the
   right chunks even when the underlying content exists.
-- `ingest.py` rebuilds the entire vector database from scratch on every run
-  rather than incrementally indexing only new/changed files.
+- Chat history is stored in local app storage and does not sync between
+  devices.
 

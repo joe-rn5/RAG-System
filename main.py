@@ -1,13 +1,16 @@
 import os
 import re
 import json
+import threading
 import urllib.request
 from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from typing import List, Literal
 import chromadb
+from archive_sync import ArchiveIndexSync
 
 app = FastAPI()
 
@@ -19,12 +22,15 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+DATA_DIR = Path(os.environ.get("RAG_ARCHIVE_DIR", "/Users/youssef_ramadan/College Archive")).expanduser()
 BASE_DIR = Path.home() / "Documents" / "RAG-System-Data"
+BASE_DIR.mkdir(parents=True, exist_ok=True)
 CHROMA_PATH = str(BASE_DIR / "chroma_db")
 ARCHIVE_LIST_CACHE = BASE_DIR / "archive_file_list.json"
 
 client = chromadb.PersistentClient(path=CHROMA_PATH)
 collection = client.get_or_create_collection("course_notes")
+COLLECTION_LOCK = threading.RLock()
 
 EMBED_MODEL = "all-minilm"
 CHAT_MODEL = "qwen2.5-coder:7b"
@@ -48,7 +54,7 @@ KEEP_ALIVE = "30m"
 # distance of the good chunks. Ask something you know ISN'T in your archive
 # and note those distances. Set MAX_RELEVANT_DISTANCE between the two —
 # below the good numbers, above the bad ones.
-MAX_RELEVANT_DISTANCE = 1.0
+MAX_RELEVANT_DISTANCE = 0.85
 
 # Fewer chunks = less text to prefill before generation starts = faster
 # first token. Dropped from 8 to 5 — the distance filter above already
@@ -133,6 +139,39 @@ def load_archive_file_list():
 
 
 ARCHIVE_FILE_LIST = load_archive_file_list()
+ARCHIVE_COURSE_LIST = "\n".join(
+    line.removeprefix("Course: ")
+    for line in ARCHIVE_FILE_LIST.splitlines()
+    if line.startswith("Course: ")
+)
+
+
+def _update_archive_context(archive_map: dict[str, list[str]]) -> None:
+    global ARCHIVE_FILE_LIST, ARCHIVE_COURSE_LIST
+    ARCHIVE_FILE_LIST = format_archive_map(archive_map)
+    ARCHIVE_COURSE_LIST = "\n".join(sorted(archive_map))
+
+
+ARCHIVE_SYNC = ArchiveIndexSync(
+    collection=collection,
+    archive_dir=DATA_DIR,
+    state_dir=BASE_DIR,
+    embed_model=EMBED_MODEL,
+    on_archive_map=_update_archive_context,
+    collection_lock=COLLECTION_LOCK,
+)
+
+
+@app.on_event("startup")
+def start_archive_sync() -> None:
+    ARCHIVE_SYNC.start()
+
+
+@app.get("/index/status")
+def index_status():
+    with COLLECTION_LOCK:
+        indexed_chunks = collection.count()
+    return {**ARCHIVE_SYNC.status(), "indexed_chunks": indexed_chunks}
 
 # Official curriculum, transcribed from the Alexandria University CCE bylaws
 # (Faculty of Engineering, Specialized Scientific Programs, 2020). This is
@@ -219,7 +258,7 @@ def get_standalone_query(messages: List[Message]):
         return current_query
 
     # Otherwise, use the fast 1.5B model to rewrite the query
-    history_text = "\n".join([f"{m.role}: {m.content}" for m in messages[:-1]])
+    history_text = "\n".join([f"{m.role}: {m.content}" for m in messages[:-1][-4:]])
     prompt = (
         "Given the conversation history, rewrite the latest question into a standalone query. "
         "Output ONLY a raw JSON object with a single key 'query'. Do not include markdown blocks, backticks, or extra text."
@@ -335,18 +374,50 @@ def health():
             detail=f"Ollama is running, but these required models are missing: {', '.join(missing_models)}.",
         )
 
-    indexed_chunks = collection.count()
+    with COLLECTION_LOCK:
+        indexed_chunks = collection.count()
     if indexed_chunks == 0:
+        sync_state = ARCHIVE_SYNC.status()
+        detail = (
+            "The archive is being indexed now. Keep Ollama running; new and changed PDFs are added automatically."
+            if sync_state.get("state") in {"syncing", "checking changes"}
+            else "The notes index is empty. Check the archive path and keep Ollama running while indexing starts."
+        )
         raise HTTPException(
             status_code=503,
-            detail="The notes index is empty. Run ingest.py after Ollama is running.",
+            detail=detail,
         )
-    return {"status": "ok", "indexed_chunks": indexed_chunks}
+    return {"status": "ok", "indexed_chunks": indexed_chunks, "archive_sync": ARCHIVE_SYNC.status()}
 
 
-@app.post("/chat")
-def chat(req: ChatRequest):
+def _needs_curriculum_context(query: str) -> bool:
+    q = query.lower()
+    return (
+        any(term in q for term in (
+            "curriculum", "prerequisite", "required course", "what should i take",
+            "which courses", "what courses are", "elective course", "credit hours",
+        ))
+        or bool(re.search(r"\b(term|semester|level)\s*\d+\b", q))
+    )
+
+
+def _needs_archive_listing(query: str) -> bool:
+    q = query.lower()
+    return any(term in q for term in (
+        "my archive", "my notes", "what files", "which files", "list my files",
+        "list my courses", "what courses do i have", "what courses are in my",
+        "what materials do i have", "files do i have", "list files", "show my files",
+        "show all courses", "list courses", "what do i have in",
+    ))
+
+
+def prepare_chat(req: ChatRequest):
     user_query = req.messages[-1].content
+    include_curriculum = _needs_curriculum_context(user_query)
+    include_archive = _needs_archive_listing(user_query)
+    include_archive_files = include_archive and any(term in user_query.lower() for term in (
+        "what files", "which files", "list my files", "list files", "show my files", "file list",
+    ))
 
     # 1. Resolve context into a standalone query for ChromaDB
     try:
@@ -354,11 +425,12 @@ def chat(req: ChatRequest):
 
         # 2. Search ChromaDB using the optimized query
         query_embedding = get_embedding(search_query)
-        results = collection.query(
-            query_embeddings=[query_embedding],
-            n_results=N_RESULTS,
-            include=["documents", "metadatas", "distances"],
-        )
+        with COLLECTION_LOCK:
+            results = collection.query(
+                query_embeddings=[query_embedding],
+                n_results=N_RESULTS,
+                include=["documents", "metadatas", "distances"],
+            )
     except Exception as e:
         print(f"Retrieval failed: {e}")
         raise HTTPException(
@@ -389,40 +461,27 @@ def chat(req: ChatRequest):
     context = "\n\n---\n\n".join(context_blocks) if context_blocks else "(no sufficiently relevant excerpts found)"
 
     system_prompt = (
-        "You are an engineering tutor and AI assistant. You have four sources of knowledge: "
-        "your own general knowledge, the OFFICIAL CCE curriculum (the required courses per the "
-        "university bylaws), a full list of files in Youssef's personal course archive, and specific "
-        "excerpts retrieved for this particular question (given as context below).\n\n"
-        "How to use them:\n"
-        "- For questions about which courses are required, what a term/level contains, or course "
-        "prerequisites, use the OFFICIAL CCE CURRICULUM — it's authoritative for this, not the archive "
-        "listing or retrieved excerpts.\n"
-        "- The personal archive is organized by course: each file's course is the folder it lives in. "
-        "Archive folder names (e.g. 'TERM 6 - Systems Programming') may not always exactly match the "
-        "official course name (e.g. 'CSE266 Systems Programming') — treat them as referring to the same "
-        "course when they clearly correspond, using the Term<->Level mapping given in the curriculum. "
-        "When asked what's actually in the personal archive (not what's officially required), use the "
-        "ARCHIVE STRUCTURE below.\n"
-        "- If asked about specific content, use the excerpts ONLY if they are actually relevant to the "
-        "question. If the excerpts say '(no sufficiently relevant excerpts found)' or are clearly about "
-        "a different topic, ignore them completely and answer from your own knowledge instead — do not "
-        "force an unrelated excerpt into your answer just because it was retrieved.\n"
-        "- CRITICAL: never say 'I don't have information' or apologize for lacking data on a well-known "
-        "academic or technical topic. If the archive excerpts don't help, that means you should answer "
-        "fully from your own general knowledge instead — not that the answer doesn't exist. Only say you "
-        "genuinely don't know if the question is about something specific to Youssef's personal notes "
-        "that a general AI would have no way of knowing (e.g. his own grades, his own schedule).\n"
-        "- If the question is general or trivial and unrelated to the archive, just answer from your own "
-        "knowledge.\n\n"
-        "Structure your answer cleanly using headings (### Title), paragraphs, and bullet points where it helps."
+        "You are Youssef's engineering tutor. Give a clear, accurate answer and lead with the useful part. "
+        "Use retrieved notes when they directly support the answer; never imply that a note says something "
+        "unless the excerpt supports it. If notes do not cover a general academic topic, answer from your "
+        "knowledge and make that distinction clear. For personal archive facts, rely only on a supplied "
+        "archive listing or retrieved excerpts; if neither is supplied, say the exact archive detail was not "
+        "loaded. Show calculation steps when useful, and keep ordinary answers concise."
     )
 
-    user_prompt = (
-        f"OFFICIAL CCE CURRICULUM:\n{CCE_CURRICULUM}\n\n"
-        f"Full personal archive structure (organized by course):\n{ARCHIVE_FILE_LIST}\n\n"
-        f"Most relevant excerpts for this specific question (may or may not be relevant):\n{context}\n\n"
-        f"Question: {user_query}"
-    )
+    prompt_sections = []
+    if include_curriculum:
+        prompt_sections.append(
+            "OFFICIAL CCE CURRICULUM (authoritative for requirements and prerequisites):\n"
+            + CCE_CURRICULUM
+        )
+    if include_archive:
+        archive_label = "PERSONAL ARCHIVE FILES" if include_archive_files else "COURSES IN THE PERSONAL ARCHIVE"
+        archive_text = ARCHIVE_FILE_LIST if include_archive_files else ARCHIVE_COURSE_LIST
+        prompt_sections.append(f"{archive_label}:\n{archive_text}")
+    prompt_sections.append("RETRIEVED NOTE EXCERPTS:\n" + context)
+    prompt_sections.append("QUESTION:\n" + user_query)
+    user_prompt = "\n\n".join(prompt_sections)
 
     # Cap history length. Without this, a long conversation eventually grows
     # large enough (combined with the archive listing + retrieved excerpts
@@ -431,10 +490,13 @@ def chat(req: ChatRequest):
     # your own system prompt gets truncated away. The model then behaves as
     # if it has no instructions and no archive at all, which is exactly the
     # "I don't have any context" failure this was causing.
-    MAX_HISTORY_MESSAGES = 8  # last 4 exchanges
+    MAX_HISTORY_MESSAGES = 6  # last 3 exchanges
     trimmed_messages = req.messages[:-1][-MAX_HISTORY_MESSAGES:]
     history = [{"role": m.role, "content": m.content} for m in trimmed_messages]
 
+    detailed_answer = any(term in user_query.lower() for term in (
+        "step by step", "in detail", "detailed", "derive", "proof", "full explanation",
+    ))
     req_data = {
         "model": CHAT_MODEL,
         "messages": [
@@ -445,10 +507,17 @@ def chat(req: ChatRequest):
         "stream": False,
         "keep_alive": KEEP_ALIVE,
         "options": {
-            "num_ctx": 8192,
-            "temperature": 0.1
+            "num_ctx": 8192 if include_archive_files else 4096,
+            "num_predict": 1024 if include_archive_files else (768 if detailed_answer else 384),
+            "temperature": 0.1,
         }
     }
+    return req_data, list(sources)
+
+
+@app.post("/chat")
+def chat(req: ChatRequest):
+    req_data, sources = prepare_chat(req)
 
     try:
         req_obj = urllib.request.Request(
@@ -464,9 +533,43 @@ def chat(req: ChatRequest):
     except Exception as e:
         reply = f"Error communicating with local LLM server: {str(e)}"
 
-    # sources is now empty whenever nothing passed the relevance filter —
-    # the frontend already hides the "Sources:" line when the list is empty
-    return {"reply": reply, "sources": list(sources)}
+    return {"reply": reply, "sources": sources}
+
+
+@app.post("/chat/stream")
+def chat_stream(req: ChatRequest):
+    req_data, sources = prepare_chat(req)
+    req_data["stream"] = True
+
+    def events():
+        try:
+            answer_parts = []
+            req_obj = urllib.request.Request(
+                "http://localhost:11434/api/chat",
+                data=json.dumps(req_data).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req_obj, timeout=120) as response:
+                for line in response:
+                    if not line.strip():
+                        continue
+                    chunk = json.loads(line.decode("utf-8"))
+                    token = chunk.get("message", {}).get("content", "")
+                    if token:
+                        answer_parts.append(token)
+                        yield f"data: {json.dumps({'token': token}, ensure_ascii=False)}\n\n"
+                    if chunk.get("done"):
+                        break
+            reply = clean_latex_syntax("".join(answer_parts))
+            yield f"data: {json.dumps({'done': True, 'reply': reply, 'sources': sources}, ensure_ascii=False)}\n\n"
+        except Exception as e:
+            yield f"data: {json.dumps({'error': str(e)}, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 if __name__ == "__main__":
