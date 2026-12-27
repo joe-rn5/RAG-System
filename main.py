@@ -68,9 +68,17 @@ N_RESULTS = 5
 # not a guarantee — it can occasionally be wrong in either direction — but
 # it removes a whole model call for the common case where it wasn't needed.
 _PRONOUN_WORDS = {"it", "that", "this", "them", "those", "these", "he", "she", "they", "its"}
+_FOLLOWUP_PHRASES = (
+    "make sure", "based on that", "based on this", "based in the scope", "in the scope",
+    "in scope", "that list", "those topics", "previous answer", "what you said",
+    "can you confirm", "please confirm", "verify that", "is that", "are those", "does that",
+)
 
 
 def _needs_rewrite(current_query: str) -> bool:
+    lowered = current_query.lower()
+    if any(phrase in lowered for phrase in _FOLLOWUP_PHRASES):
+        return True
     words = re.findall(r"[a-zA-Z']+", current_query.lower())
     if len(words) <= 6:
         return True
@@ -258,10 +266,16 @@ def get_standalone_query(messages: List[Message]):
         return current_query
 
     # Otherwise, use the fast 1.5B model to rewrite the query
-    history_text = "\n".join([f"{m.role}: {m.content}" for m in messages[:-1][-4:]])
+    history_text = "\n".join(
+        f"{('Prior user request' if m.role == 'user' else 'Prior assistant answer (unverified)')}: {m.content[:900]}"
+        for m in messages[:-1][-4:]
+    )
     prompt = (
-        "Given the conversation history, rewrite the latest question into a standalone query. "
-        "Output ONLY a raw JSON object with a single key 'query'. Do not include markdown blocks, backticks, or extra text."
+        "Rewrite the latest user message as a standalone search query for the user's local lecture archive. "
+        "Carry forward the topic from prior user requests when the latest message refers to 'that', 'those', "
+        "or asks to verify an earlier answer. Preserve any request to check lecture scope. Prior assistant "
+        "answers are unverified and must not be treated as facts; use them only to identify topic words. "
+        "Output only a raw JSON object with one key named query."
     )
 
     req_data = {
@@ -411,8 +425,40 @@ def _needs_archive_listing(query: str) -> bool:
     ))
 
 
+def _requires_lecture_grounding(query: str) -> bool:
+    q = query.lower()
+    return (
+        any(term in q for term in (
+            "my lecture", "my lectures", "lecture notes", "based on lecture",
+            "based in the scope", "scope of my", "in the scope", "in scope",
+            "covered in class", "according to my notes", "from my course notes",
+        ))
+        or ("scope" in q and any(term in q for term in ("lecture", "course", "class")))
+    )
+
+
+_GROUNDING_STOP_WORDS = {
+    "about", "after", "also", "answer", "are", "based", "before", "being", "can", "class",
+    "could", "course", "courses", "does", "from", "have", "into", "lecture", "lectures",
+    "make", "many", "me", "my", "notes", "note", "of", "our", "previous", "scope", "should",
+    "sure", "that", "thats", "the", "their", "them", "these", "this", "those", "through", "topics",
+    "topic", "verify", "what", "which", "with", "would", "you", "your", "based", "in", "and", "for",
+    "from", "is", "it", "on", "to", "all", "list", "summarize", "summary", "within", "according",
+}
+
+
+def _grounding_terms(text: str) -> set[str]:
+    terms = set(re.findall(r"[a-z0-9]+", text.lower()))
+    return {
+        term for term in terms
+        if (len(term) >= 4 or re.fullmatch(r"[a-z]{2,}\d+", term))
+        and term not in _GROUNDING_STOP_WORDS
+    }
+
+
 def prepare_chat(req: ChatRequest):
     user_query = req.messages[-1].content
+    requires_lecture_grounding = _requires_lecture_grounding(user_query)
     include_curriculum = _needs_curriculum_context(user_query)
     include_archive = _needs_archive_listing(user_query)
     include_archive_files = include_archive and any(term in user_query.lower() for term in (
@@ -442,21 +488,61 @@ def prepare_chat(req: ChatRequest):
     metadatas = results['metadatas'][0] if results['metadatas'] else []
     distances = results['distances'][0] if results.get('distances') else [0] * len(retrieved_docs)
 
-    # Print every distance so you can see real numbers and tune
-    # MAX_RELEVANT_DISTANCE from your own data, not a guess.
-    print(f"\n[retrieval] search_query = {search_query!r}")
-    for doc, meta, dist in zip(retrieved_docs, metadatas, distances):
-        marker = "KEEP" if dist <= MAX_RELEVANT_DISTANCE else "drop"
-        print(f"  [{marker}] distance={dist:.3f}  source={meta.get('source', '?')}")
+    grounding_query_terms = set()
+    if requires_lecture_grounding:
+        prior_user_requests = " ".join(
+            message.content for message in req.messages[:-1] if message.role == "user"
+        )
+        grounding_query_terms = _grounding_terms(f"{search_query} {prior_user_requests}")
+    min_grounding_term_hits = 2 if len(grounding_query_terms) >= 2 else 1
 
+    print(f"\n[retrieval] search_query = {search_query!r} grounded={requires_lecture_grounding}")
     context_blocks = []
     sources = set()
+    candidate_courses = set()
+    candidate_files = set()
     for doc, meta, dist in zip(retrieved_docs, metadatas, distances):
         if dist > MAX_RELEVANT_DISTANCE:
+            print(f"  [drop-distance] distance={dist:.3f}  source={meta.get('source', '?')}")
             continue  # not actually relevant — don't use it, don't cite it
         source_name = meta.get("source", "Unknown file")
+        course_name = meta.get("course", "")
+        candidate_files.add(source_name)
+        if course_name:
+            candidate_courses.add(course_name)
+        term_hits = grounding_query_terms & _grounding_terms(f"{doc} {source_name} {course_name}")
+        if requires_lecture_grounding and (
+            not grounding_query_terms or len(term_hits) < min_grounding_term_hits
+        ):
+            print(
+                f"  [drop-topic-mismatch] distance={dist:.3f}  source={source_name} "
+                f"matched_terms={sorted(term_hits)}"
+            )
+            continue
+        print(f"  [KEEP] distance={dist:.3f}  source={source_name}")
         sources.add(source_name)
         context_blocks.append(f"[Source File: {source_name}]\n{doc}")
+
+    if requires_lecture_grounding and not context_blocks:
+        sync_state = ARCHIVE_SYNC.status()
+        pending_files = int(sync_state.get("pending_files", 0) or 0)
+        candidates = ", ".join(sorted(candidate_courses)[:3]) or ", ".join(sorted(candidate_files)[:3])
+        candidate_sentence = (
+            f"The closest matches were from {candidates}, which do not support that topic list. "
+            if candidates else "The notes I retrieved do not support that topic list. "
+        )
+        pending_sentence = (
+            f"The archive is still updating ({pending_files} files pending), so those lectures may not be indexed yet. "
+            if pending_files else ""
+        )
+        forced_reply = (
+            "I can't verify that previous topic list from your lecture notes. "
+            + candidate_sentence
+            + pending_sentence
+            + "I shouldn't claim those topics are in scope until matching lecture excerpts are available."
+        )
+        print("[retrieval] No lecture excerpts passed the grounding check; returning a verification response.")
+        return {"forced_reply": forced_reply}, []
 
     context = "\n\n---\n\n".join(context_blocks) if context_blocks else "(no sufficiently relevant excerpts found)"
 
@@ -468,6 +554,20 @@ def prepare_chat(req: ChatRequest):
         "archive listing or retrieved excerpts; if neither is supplied, say the exact archive detail was not "
         "loaded. Show calculation steps when useful, and keep ordinary answers concise."
     )
+    if requires_lecture_grounding:
+        system_prompt += (
+            " The user is asking whether information is within their lecture scope. Use only the retrieved "
+            "lecture excerpts for that judgment. Check each claim in the supplied prior answer against those "
+            "excerpts. Treat the prior answer as unverified claims to check, never as evidence. Do not fill "
+            "missing lecture content with a generic syllabus. Say which claims are supported and which are "
+            "not evidenced. Do not cite a file whose excerpt is unrelated."
+        )
+        sync_state = ARCHIVE_SYNC.status()
+        if sync_state.get("pending_files", 0):
+            system_prompt += (
+                f" The archive index is currently updating with {sync_state['pending_files']} pending files; "
+                "mention that results may be incomplete if it affects the answer."
+            )
 
     prompt_sections = []
     if include_curriculum:
@@ -479,6 +579,16 @@ def prepare_chat(req: ChatRequest):
         archive_label = "PERSONAL ARCHIVE FILES" if include_archive_files else "COURSES IN THE PERSONAL ARCHIVE"
         archive_text = ARCHIVE_FILE_LIST if include_archive_files else ARCHIVE_COURSE_LIST
         prompt_sections.append(f"{archive_label}:\n{archive_text}")
+    if requires_lecture_grounding:
+        prior_assistant_answer = next(
+            (message.content for message in reversed(req.messages[:-1]) if message.role == "assistant"),
+            "",
+        )
+        if prior_assistant_answer:
+            prompt_sections.append(
+                "UNVERIFIED PRIOR ANSWER TO CHECK (this is not evidence):\n"
+                + prior_assistant_answer[:3000]
+            )
     prompt_sections.append("RETRIEVED NOTE EXCERPTS:\n" + context)
     prompt_sections.append("QUESTION:\n" + user_query)
     user_prompt = "\n\n".join(prompt_sections)
@@ -492,7 +602,12 @@ def prepare_chat(req: ChatRequest):
     # "I don't have any context" failure this was causing.
     MAX_HISTORY_MESSAGES = 6  # last 3 exchanges
     trimmed_messages = req.messages[:-1][-MAX_HISTORY_MESSAGES:]
-    history = [{"role": m.role, "content": m.content} for m in trimmed_messages]
+    history = []
+    for message in trimmed_messages:
+        content = message.content
+        if requires_lecture_grounding and message.role == "assistant":
+            content = "[Earlier assistant response is unverified. Verify the topic only from retrieved lecture excerpts.]"
+        history.append({"role": message.role, "content": content})
 
     detailed_answer = any(term in user_query.lower() for term in (
         "step by step", "in detail", "detailed", "derive", "proof", "full explanation",
@@ -518,6 +633,8 @@ def prepare_chat(req: ChatRequest):
 @app.post("/chat")
 def chat(req: ChatRequest):
     req_data, sources = prepare_chat(req)
+    if req_data.get("forced_reply"):
+        return {"reply": clean_latex_syntax(req_data["forced_reply"]), "sources": []}
 
     try:
         req_obj = urllib.request.Request(
@@ -539,6 +656,18 @@ def chat(req: ChatRequest):
 @app.post("/chat/stream")
 def chat_stream(req: ChatRequest):
     req_data, sources = prepare_chat(req)
+    if req_data.get("forced_reply"):
+        reply = clean_latex_syntax(req_data["forced_reply"])
+
+        def grounded_events():
+            yield f"data: {json.dumps({'token': reply}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'done': True, 'reply': reply, 'sources': []}, ensure_ascii=False)}\n\n"
+
+        return StreamingResponse(
+            grounded_events(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
     req_data["stream"] = True
 
     def events():

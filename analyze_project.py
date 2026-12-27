@@ -261,9 +261,10 @@ def generate_report(archive_stats, latency_results, models, output_dir):
         lines.append(f"- **Fastest:** {min(latencies):.2f}s")
         lines.append(f"- **Slowest:** {max(latencies):.2f}s")
         lines.append(f"- **Queries tested:** {len(latency_results)}\n")
-        lines.append("Note: each request involves two LLM calls (query rewrite + answer "
-                      "generation), so this reflects that full round trip, not raw model "
-                      "inference speed alone.\n")
+        lines.append("Note: these are end-to-end timings, including retrieval and answer "
+                      "generation. Ambiguous or follow-up questions may also use a query "
+                      "rewrite call; specific questions can skip it. Model warm-up and "
+                      "answer length also affect the result.\n")
         lines.append("![Latency per query](latency_per_query.png)\n")
     else:
         lines.append("_Not available — backend wasn't running during this analysis. "
