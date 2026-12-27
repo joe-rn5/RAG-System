@@ -2,6 +2,7 @@ import os
 import glob
 import json
 import urllib.request
+import urllib.error
 import re
 from pathlib import Path
 import pymupdf
@@ -10,7 +11,10 @@ import pytesseract
 from PIL import Image
 import io
 
-DATA_DIR = "/Users/youssef_ramadan/Library/CloudStorage/OneDrive-AlexandriaUniversity/College Archive"
+DATA_DIR = os.environ.get(
+    "RAG_ARCHIVE_DIR",
+    "/Users/youssef_ramadan/College Archive",
+)
 
 BASE_DIR = Path.home() / "Documents" / "RAG-System-Data"
 BASE_DIR.mkdir(parents=True, exist_ok=True)
@@ -41,9 +45,45 @@ def get_embedding(text):
         data=json.dumps(req_data).encode("utf-8"),
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(req_obj) as response:
-        body = json.loads(response.read().decode("utf-8"))
-        return body["embedding"]
+    try:
+        with urllib.request.urlopen(req_obj, timeout=120) as response:
+            body = json.loads(response.read().decode("utf-8"))
+            return body["embedding"]
+    except urllib.error.HTTPError as e:
+        details = e.read().decode("utf-8", errors="replace")
+        raise RuntimeError(details) from e
+
+
+def embed_chunk_adaptively(text):
+    """Split unusually dense PDF text if it exceeds the embedding model context."""
+    try:
+        return [(get_embedding(text), text)]
+    except RuntimeError as e:
+        if "context length" not in str(e).lower() or len(text) <= 80:
+            raise
+        midpoint = len(text) // 2
+        overlap = min(30, midpoint)
+        return (
+            embed_chunk_adaptively(text[: midpoint + overlap])
+            + embed_chunk_adaptively(text[midpoint - overlap :])
+        )
+
+
+def get_embeddings(texts):
+    prompts = [clean_text_for_embedding(text)[:2000] for text in texts]
+    req_data = {"model": EMBED_MODEL, "input": prompts}
+    req_obj = urllib.request.Request(
+        "http://localhost:11434/api/embed",
+        data=json.dumps(req_data).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req_obj, timeout=120) as response:
+            body = json.loads(response.read().decode("utf-8"))
+            return body["embeddings"]
+    except urllib.error.HTTPError as e:
+        details = e.read().decode("utf-8", errors="replace")
+        raise RuntimeError(details) from e
 
 
 def chunk_text(text, chunk_size=CHUNK_SIZE, overlap=CHUNK_OVERLAP):
@@ -57,22 +97,20 @@ def chunk_text(text, chunk_size=CHUNK_SIZE, overlap=CHUNK_OVERLAP):
 
 
 def main():
-    client = chromadb.PersistentClient(path=CHROMA_PATH)
+    pdf_pattern = os.path.join(DATA_DIR, "**/*.pdf")
+    pdf_files = glob.glob(pdf_pattern, recursive=True)
 
+    if not pdf_files:
+        print(f"No PDFs found in {DATA_DIR} — existing index was left untouched.")
+        return
+
+    client = chromadb.PersistentClient(path=CHROMA_PATH)
     try:
         client.delete_collection("course_notes")
         print("Cleared old database. Starting fresh ingestion...")
     except ValueError:
         pass
-
     collection = client.create_collection("course_notes")
-
-    pdf_pattern = os.path.join(DATA_DIR, "**/*.pdf")
-    pdf_files = glob.glob(pdf_pattern, recursive=True)
-
-    if not pdf_files:
-        print(f"No PDFs found in {DATA_DIR} — add some files first.")
-        return
 
     # Built incrementally as we go — main.py reads this directly at startup
     # instead of re-querying every chunk's metadata from ChromaDB every time
@@ -81,6 +119,47 @@ def main():
     archive_map = {}
 
     chunk_id = 0
+    failed_chunks = 0
+    pending = []
+
+    def flush_pending():
+        nonlocal chunk_id, failed_chunks, pending
+        if not pending:
+            return
+
+        entries = []
+        try:
+            vectors = get_embeddings([item[0] for item in pending])
+            if len(vectors) != len(pending):
+                raise RuntimeError("Ollama returned a different number of embeddings than inputs.")
+            entries = [(*item, vector) for item, vector in zip(pending, vectors)]
+        except Exception:
+            # A single dense chunk can invalidate a batch. Retry each input
+            # separately so oversized text can be split without dropping the
+            # rest of that batch.
+            for text, filename, course_name, page_num in pending:
+                try:
+                    for vector, part in embed_chunk_adaptively(text):
+                        entries.append((part, filename, course_name, page_num, vector))
+                except Exception as e:
+                    failed_chunks += 1
+                    print(f"  Error embedding page {page_num + 1} in {filename}: {e}")
+
+        if entries:
+            ids = [f"chunk_{chunk_id + i}_{filename}_p{page_num}" for i, (_, filename, _, page_num, _) in enumerate(entries)]
+            try:
+                collection.add(
+                    ids=ids,
+                    embeddings=[entry[4] for entry in entries],
+                    documents=[entry[0] for entry in entries],
+                    metadatas=[{"source": entry[1], "course": entry[2]} for entry in entries],
+                )
+                chunk_id += len(entries)
+            except Exception as e:
+                failed_chunks += len(entries)
+                print(f"  Error storing a batch of {len(entries)} chunks: {e}")
+        pending = []
+
     for pdf_path in pdf_files:
         filename = os.path.basename(pdf_path)
 
@@ -113,21 +192,14 @@ def main():
                 for chunk in chunks:
                     if not chunk.strip():
                         continue
-                    try:
-                        embedding = get_embedding(chunk)
-                        collection.add(
-                            ids=[f"chunk_{chunk_id}_{filename}_p{page_num}"],
-                            embeddings=[embedding],
-                            documents=[chunk],
-                            metadatas=[{"source": filename, "course": course_name}],
-                        )
-                        chunk_id += 1
-                    except Exception as emb_err:
-                        # Silently skip any lingering bad chunks to keep the pipeline moving
-                        continue
+                    pending.append((chunk, filename, course_name, page_num))
+                    if len(pending) >= 32:
+                        flush_pending()
             doc.close()
         except Exception as e:
             print(f"Error processing {filename}: {e}")
+
+    flush_pending()
 
     # Write the cache main.py will read directly at startup
     serializable_map = {course: sorted(files) for course, files in archive_map.items()}
@@ -135,7 +207,7 @@ def main():
         json.dump(serializable_map, f, indent=2)
     print(f"Wrote archive listing cache to {ARCHIVE_LIST_CACHE}")
 
-    print(f"Done. Indexed {chunk_id} chunks from {len(pdf_files)} files.")
+    print(f"Done. Indexed {chunk_id} chunks from {len(pdf_files)} files; {failed_chunks} chunks failed.")
 
 
 if __name__ == "__main__":

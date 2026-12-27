@@ -149,10 +149,11 @@ College Archive/
 └── ...
 ```
 
-Edit `DATA_DIR` in `ingest.py` to point at your archive root, then:
+The default archive path is `/Users/youssef_ramadan/College Archive`. To use a
+different location, set `RAG_ARCHIVE_DIR` to the archive root, then:
 
 ```bash
-python3 ingest.py
+RAG_ARCHIVE_DIR="/path/to/College Archive" python3 ingest.py
 ```
 
 Watch the console output — it prints each file as it's processed, along

@@ -246,6 +246,7 @@
         let backendReady = false;
         let messages = [];
         let isProcessing = false;
+        let healthAttempts = 0;
 
         function setReady() {
             if (backendReady) return;
@@ -260,14 +261,24 @@
         }
 
         async function pollBackend() {
+            healthAttempts += 1;
             try {
-                const res = await fetch(`${BACKEND_URL}/health`);
+                const res = await fetch(`${BACKEND_URL}/health`, { signal: AbortSignal.timeout(4000) });
                 if (res.ok) {
                     setReady();
                     return;
                 }
+                const health = await res.json().catch(() => ({}));
+                if (health.detail) {
+                    document.getElementById('status-text').textContent = health.detail;
+                }
             } catch (e) {
                 // backend not up yet
+            }
+            if (healthAttempts === 10) {
+                document.getElementById('status-text').textContent = 'Starting local service…';
+            } else if (healthAttempts === 30) {
+                document.getElementById('status-text').textContent = 'Still waiting for backend';
             }
             setTimeout(pollBackend, 1000);
         }
@@ -296,7 +307,7 @@
                 mangle: false
             });
 
-            element.innerHTML = marked.parse(markdownText);
+            element.innerHTML = sanitizeMarkdownHtml(marked.parse(markdownText));
 
             // Trigger MathJax to typeset newly rendered math elements
             if (window.MathJax && window.MathJax.typesetPromise) {
@@ -305,6 +316,21 @@
 
             const container = document.getElementById('chat-container');
             container.scrollTop = container.scrollHeight;
+        }
+
+        function sanitizeMarkdownHtml(html) {
+            const parsed = new DOMParser().parseFromString(html, 'text/html');
+            parsed.querySelectorAll('script, iframe, object, embed, form, input, button').forEach(node => node.remove());
+            parsed.querySelectorAll('*').forEach(node => {
+                for (const attribute of [...node.attributes]) {
+                    const name = attribute.name.toLowerCase();
+                    const value = attribute.value.trim().toLowerCase();
+                    if (name.startsWith('on') || ((name === 'href' || name === 'src') && value.startsWith('javascript:'))) {
+                        node.removeAttribute(attribute.name);
+                    }
+                }
+            });
+            return parsed.body.innerHTML;
         }
 
         async function sendMessage() {
@@ -340,7 +366,14 @@
                 });
 
                 if (!response.ok) {
-                    throw new Error(`HTTP error! status: ${response.status}`);
+                    let detail = '';
+                    try {
+                        const errorBody = await response.json();
+                        detail = errorBody.detail || '';
+                    } catch (e) {
+                        // Keep the HTTP status when the server sent no JSON body.
+                    }
+                    throw new Error(detail || `Backend request failed (HTTP ${response.status}).`);
                 }
 
                 const data = await response.json();
@@ -351,13 +384,16 @@
                 if (data.sources && data.sources.length > 0) {
                     const sourcesDiv = document.createElement('div');
                     sourcesDiv.className = 'sources';
-                    sourcesDiv.innerHTML = '<strong>Sources:</strong> ' + data.sources.join(', ');
+                    sourcesDiv.append(document.createElement('strong'));
+                    sourcesDiv.firstChild.textContent = 'Sources: ';
+                    sourcesDiv.append(document.createTextNode(data.sources.join(', ')));
                     aiMsg.appendChild(sourcesDiv);
                 }
 
             } catch (error) {
                 console.error('Error:', error);
-                aiMsg.innerHTML = '<p style="color: #f87171;">Oops! Couldn\'t reach the local backend server. Make sure your Python backend is running.</p>';
+                aiMsg.textContent = `Request failed: ${error.message}. Check that the local backend and Ollama are running.`;
+                aiMsg.style.color = '#f87171';
             } finally {
                 isProcessing = false;
                 container.scrollTop = container.scrollHeight;

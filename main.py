@@ -3,10 +3,10 @@ import re
 import json
 import urllib.request
 from pathlib import Path
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-from typing import List
+from pydantic import BaseModel, Field
+from typing import List, Literal
 import chromadb
 
 app = FastAPI()
@@ -198,12 +198,12 @@ def get_embedding(text):
 
 
 class Message(BaseModel):
-    role: str
+    role: Literal["user", "assistant"]
     content: str
 
 
 class ChatRequest(BaseModel):
-    messages: List[Message]
+    messages: List[Message] = Field(min_length=1)
 
 
 def get_standalone_query(messages: List[Message]):
@@ -312,7 +312,36 @@ def clean_latex_syntax(text: str) -> str:
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    try:
+        with urllib.request.urlopen("http://localhost:11434/api/tags", timeout=2) as response:
+            available_models = {
+                model.get("name", "")
+                for model in json.loads(response.read().decode("utf-8")).get("models", [])
+            }
+    except Exception as e:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Ollama is not reachable at localhost:11434. Start Ollama to use chat. Details: {e}",
+        ) from e
+
+    required_models = {EMBED_MODEL, CHAT_MODEL}
+    missing_models = sorted(
+        required for required in required_models
+        if not any(name == required or name.startswith(f"{required}:") for name in available_models)
+    )
+    if missing_models:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Ollama is running, but these required models are missing: {', '.join(missing_models)}.",
+        )
+
+    indexed_chunks = collection.count()
+    if indexed_chunks == 0:
+        raise HTTPException(
+            status_code=503,
+            detail="The notes index is empty. Run ingest.py after Ollama is running.",
+        )
+    return {"status": "ok", "indexed_chunks": indexed_chunks}
 
 
 @app.post("/chat")
@@ -320,15 +349,22 @@ def chat(req: ChatRequest):
     user_query = req.messages[-1].content
 
     # 1. Resolve context into a standalone query for ChromaDB
-    search_query = get_standalone_query(req.messages)
+    try:
+        search_query = get_standalone_query(req.messages)
 
-    # 2. Search ChromaDB using the optimized query
-    query_embedding = get_embedding(search_query)
-    results = collection.query(
-        query_embeddings=[query_embedding],
-        n_results=N_RESULTS,
-        include=["documents", "metadatas", "distances"],
-    )
+        # 2. Search ChromaDB using the optimized query
+        query_embedding = get_embedding(search_query)
+        results = collection.query(
+            query_embeddings=[query_embedding],
+            n_results=N_RESULTS,
+            include=["documents", "metadatas", "distances"],
+        )
+    except Exception as e:
+        print(f"Retrieval failed: {e}")
+        raise HTTPException(
+            status_code=503,
+            detail=f"Could not search the notes. Check that Ollama is running with '{EMBED_MODEL}' available and that the index was built successfully. Details: {e}",
+        ) from e
 
     retrieved_docs = results['documents'][0] if results['documents'] else []
     metadatas = results['metadatas'][0] if results['metadatas'] else []
