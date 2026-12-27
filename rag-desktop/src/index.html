@@ -535,22 +535,27 @@
             statusDot.classList.toggle('warning', sync?.state === 'error');
             if (!sync) {
                 statusText.textContent = indexedChunks ? `${indexedChunks.toLocaleString()} note passages ready` : 'Local assistant ready';
+                statusText.title = '';
                 return;
             }
             const pending = Number(sync.pending_files || 0);
             if (sync.state === 'syncing') {
                 statusText.textContent = `Updating archive · ${pending} file${pending === 1 ? '' : 's'}`;
+                statusText.title = 'New or changed PDFs are being added to the local notes index.';
             } else if (sync.state === 'checking changes' && pending) {
                 statusText.textContent = `Checking ${pending} archive change${pending === 1 ? '' : 's'}…`;
+                statusText.title = 'The archive watcher is waiting for files to finish copying.';
             } else if (sync.state === 'error') {
                 const detail = sync.last_error || '';
-                statusText.textContent = /tesseract/i.test(detail)
-                    ? 'Scanned PDFs need Tesseract OCR'
-                    : 'Archive sync issue · see details';
+                const needsOcr = /tesseract/i.test(detail);
+                statusText.textContent = needsOcr ? 'Scanned PDF OCR unavailable' : 'Archive sync needs attention';
+                statusText.title = needsOcr
+                    ? 'Tesseract OCR was not found by the app. It will retry the scanned PDFs automatically.'
+                    : 'Archive sync encountered an error. See the backend log for details.';
             } else {
                 statusText.textContent = indexedChunks ? `${indexedChunks.toLocaleString()} note passages · archive auto-sync` : 'Local assistant ready';
+                statusText.title = 'The archive is being checked automatically for PDF changes.';
             }
-            statusText.title = sync.last_error || sync.archive_path || '';
         }
 
         async function refreshArchiveStatus() {
