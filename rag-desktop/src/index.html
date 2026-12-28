@@ -179,15 +179,29 @@
         .history-delete { width: 27px; height: 27px; flex: 0 0 27px; margin-right: 4px; border: 0; border-radius: 6px; background: transparent; color: #728198; cursor: pointer; }
         .history-delete:hover { background: var(--panel-active); color: #c53652; }
         .sidebar-spacer { flex: 1; }
-        .privacy-card {
-            padding: 13px 12px;
+        .theme-toggle {
+            width: 100%;
+            min-height: 60px;
+            padding: 10px 12px;
+            display: flex;
+            align-items: center;
+            justify-content: flex-start;
+            gap: 10px;
             border: 1px solid var(--line);
             border-radius: 11px;
             background: var(--privacy-bg);
+            color: var(--text);
+            text-align: left;
+            cursor: pointer;
+            transition: background-color .34s ease, border-color .34s ease, color .34s ease, transform .18s ease;
         }
-        .privacy-title { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 12px; font-weight: 650; }
-        .privacy-title .shield { color: #61baff; }
-        .privacy-copy { margin: 7px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+        .theme-toggle:hover { color: var(--text); border-color: var(--blue); transform: translateY(-1px); }
+        .theme-toggle:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+        .theme-icon { display: inline-grid; place-items: center; width: 22px; flex: 0 0 22px; color: var(--blue); font-size: 20px; transition: transform .4s cubic-bezier(.2,.8,.2,1), color .3s ease; }
+        .theme-toggle.is-switching .theme-icon { transform: rotate(180deg) scale(.72); }
+        .theme-toggle-copy { min-width: 0; display: grid; gap: 3px; }
+        .theme-label { color: var(--text); font-size: 14px; font-weight: 650; }
+        .theme-description { color: var(--muted); font-size: 12px; }
         .sidebar-footer { margin: 12px 4px 0; color: var(--muted-subtle); font-size: 12px; }
         .main-panel { min-width: 0; flex: 1; display: flex; flex-direction: column; }
         .topbar {
@@ -203,25 +217,6 @@
         }
         .topbar-title { font-size: 17px; font-weight: 700; letter-spacing: -.01em; }
         .topbar-caption { margin-top: 4px; color: var(--muted); font-size: 14px; }
-        .topbar-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; min-width: 0; }
-        .theme-toggle {
-            min-height: 34px;
-            padding: 6px 10px;
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            border: 1px solid var(--line-strong);
-            border-radius: 999px;
-            background: var(--status-bg);
-            color: var(--muted-strong);
-            font-size: 13px;
-            font-weight: 600;
-            cursor: pointer;
-            transition: background-color .34s ease, border-color .34s ease, color .34s ease, transform .18s ease;
-        }
-        .theme-toggle:hover { color: var(--text); border-color: var(--blue); transform: translateY(-1px); }
-        .theme-icon { display: inline-grid; place-items: center; width: 17px; color: var(--blue); font-size: 16px; transition: transform .4s cubic-bezier(.2,.8,.2,1), color .3s ease; }
-        .theme-toggle.is-switching .theme-icon { transform: rotate(180deg) scale(.72); }
         .status-pill {
             max-width: min(46vw, 470px);
             min-height: 30px;
@@ -240,7 +235,6 @@
         #status-dot.ready { background: #48d69b; box-shadow: 0 0 9px rgba(72,214,155,.38); }
         #status-dot.warning { background: #f0b34a; box-shadow: 0 0 9px rgba(240,179,74,.38); }
         #status-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .theme-toggle:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
         .chat-container {
             min-height: 0;
             flex: 1;
@@ -345,15 +339,14 @@
         @media (max-width: 760px) {
             .sidebar { width: 66px; flex-basis: 66px; align-items: center; padding: 16px 8px; }
             .brand { padding: 0 0 22px; }
-            .brand-copy, .new-chat .new-label, .sidebar-label, .sidebar-link .nav-label, .history-list, .privacy-card, .sidebar-footer { display: none; }
+            .brand-copy, .new-chat .new-label, .sidebar-label, .sidebar-link .nav-label, .history-list, .theme-toggle-copy, .sidebar-footer { display: none; }
             .new-chat { width: 42px; height: 42px; justify-content: center; padding: 0; }
             .new-chat .plus { font-size: 23px; }
             .sidebar-link { width: 42px; height: 40px; justify-content: center; padding: 0; }
             .topbar { height: 64px; flex-basis: 64px; padding: 0 16px; }
             .topbar-caption { display: none; }
-            .topbar-actions { gap: 6px; }
-            .theme-toggle { width: 34px; min-height: 34px; padding: 0; justify-content: center; }
-            .theme-label { display: none; }
+            .theme-toggle { width: 42px; min-height: 42px; padding: 0; justify-content: center; }
+            .theme-icon { width: 20px; flex-basis: 20px; }
             .status-pill { max-width: 52vw; }
             .chat-inner { width: calc(100% - 30px); padding-top: 25px; }
             .prompt-grid { grid-template-columns: 1fr; }
@@ -399,10 +392,13 @@
             <div class="sidebar-label history-heading">Recent conversations</div>
             <div id="history-list" class="history-list" aria-label="Saved conversations"></div>
             <div class="sidebar-spacer"></div>
-            <div class="privacy-card">
-                <div class="privacy-title"><span class="shield" aria-hidden="true">◆</span> Private by design</div>
-                <p class="privacy-copy">Your notes and answers stay on this device.</p>
-            </div>
+            <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to light theme" title="Switch to light theme">
+                <span id="theme-icon" class="theme-icon" aria-hidden="true">☼</span>
+                <span class="theme-toggle-copy">
+                    <span id="theme-label" class="theme-label">Use light theme</span>
+                    <span class="theme-description">Change appearance</span>
+                </span>
+            </button>
             <div class="sidebar-footer">Built for focused study</div>
         </aside>
 
@@ -412,15 +408,9 @@
                     <div class="topbar-title">College Archive RAG</div>
                     <div class="topbar-caption">Ask clearly. Learn deeply.</div>
                 </div>
-                <div class="topbar-actions">
-                    <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to light theme" title="Switch to light theme">
-                        <span id="theme-icon" class="theme-icon" aria-hidden="true">☼</span>
-                        <span id="theme-label" class="theme-label">Use light theme</span>
-                    </button>
-                    <div class="status-pill" title="Local backend and archive index status">
-                        <span id="status-dot" aria-hidden="true"></span>
-                        <span id="status-text">Starting local services…</span>
-                    </div>
+                <div class="status-pill" title="Local backend and archive index status">
+                    <span id="status-dot" aria-hidden="true"></span>
+                    <span id="status-text">Starting local services…</span>
                 </div>
             </header>
 
