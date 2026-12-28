@@ -62,6 +62,32 @@ MAX_RELEVANT_DISTANCE = 0.85
 # first token. Dropped from 8 to 5 — the distance filter above already
 # strips genuinely irrelevant ones, so this mostly trims marginal matches.
 N_RESULTS = 5
+RETRIEVAL_CANDIDATES = 20
+LECTURE_TEXTBOOK_PRIORITY_BONUS = 0.18
+
+
+def _archive_source_priority(metadata: dict) -> float:
+    """Prefer lecture material and textbooks when retrieved passages are comparable."""
+    relative_path = str(metadata.get("file_key", "") or "")
+    if not relative_path:
+        relative_path = _resolve_source_path(metadata) or ""
+    source_name = str(metadata.get("source", "") or "")
+    path_parts = [part.strip().lower() for part in relative_path.replace("\\", "/").split("/") if part.strip()]
+    normalized_name = re.sub(r"[_-]+", " ", source_name.lower())
+    normalized_path = re.sub(r"[_-]+", " ", relative_path.lower())
+    searchable = f"{normalized_path} {normalized_name}"
+
+    is_lecture = any(
+        re.search(r"\b(lecture|lectures|lecture notes|slides)\b", part)
+        for part in path_parts
+    ) or bool(re.search(r"\b(lecture|lec)[\s._-]*\d+\b", normalized_name))
+    is_textbook = (
+        any(part in {"book", "books", "textbook", "textbooks"} for part in path_parts)
+        or bool(re.search(r"\b(textbook|text book|txtbk|book)\b", searchable))
+        or bool(re.search(r"(?:ed|edition)[\s._-]*\d", normalized_name))
+        or bool(re.search(r"\b(pearson|cengage|wiley|springer|elsevier|mcgraw|jones)\b", normalized_name))
+    )
+    return LECTURE_TEXTBOOK_PRIORITY_BONUS if is_lecture or is_textbook else 0.0
 
 
 def _course_for_archive_relative_path(relative_path: Path) -> str:
@@ -627,7 +653,7 @@ def prepare_chat(req: ChatRequest):
         with COLLECTION_LOCK:
             results = collection.query(
                 query_embeddings=[query_embedding],
-                n_results=N_RESULTS,
+                n_results=RETRIEVAL_CANDIDATES,
                 include=["documents", "metadatas", "distances"],
             )
     except Exception as e:
@@ -640,6 +666,13 @@ def prepare_chat(req: ChatRequest):
     retrieved_docs = results['documents'][0] if results['documents'] else []
     metadatas = results['metadatas'][0] if results['metadatas'] else []
     distances = results['distances'][0] if results.get('distances') else [0] * len(retrieved_docs)
+    ranked_results = sorted(
+        zip(retrieved_docs, metadatas, distances),
+        key=lambda item: (
+            item[2] - _archive_source_priority(item[1]),
+            item[2],
+        ),
+    )
 
     grounding_query_terms = set()
     if requires_source_grounding:
@@ -657,7 +690,7 @@ def prepare_chat(req: ChatRequest):
     sources = {}
     candidate_courses = set()
     candidate_files = set()
-    for doc, meta, dist in zip(retrieved_docs, metadatas, distances):
+    for doc, meta, dist in ranked_results:
         if dist > MAX_RELEVANT_DISTANCE:
             print(f"  [drop-distance] distance={dist:.3f}  source={meta.get('source', '?')}")
             continue  # not actually relevant — don't use it, don't cite it
@@ -701,7 +734,11 @@ def prepare_chat(req: ChatRequest):
                 f"matched_terms={sorted(term_hits)}"
             )
             continue
-        print(f"  [KEEP] distance={dist:.3f}  source={source_name}")
+        source_priority = _archive_source_priority(meta)
+        print(
+            f"  [KEEP] distance={dist:.3f} priority={source_priority:.2f} "
+            f"source={source_name}"
+        )
         source_path = _resolve_source_path(meta)
         source_ref = {
             "name": source_name,
@@ -713,6 +750,8 @@ def prepare_chat(req: ChatRequest):
         source_label = f"{course_name} / {source_name}" if course_name else source_name
         path_line = f"\n[Full file path: {source_path}]" if source_path else ""
         context_blocks.append(f"[Source File: {source_label}]{path_line}\n{doc}")
+        if len(context_blocks) >= N_RESULTS:
+            break
 
     if requires_source_grounding and not context_blocks:
         sync_state = ARCHIVE_SYNC.status()
@@ -848,7 +887,9 @@ def prepare_chat(req: ChatRequest):
             "temperature": 0.1,
         }
     }
-    source_list = sorted(sources.values(), key=lambda source: (source["course"], source["name"]))
+    # Dict insertion order follows retrieval priority, so the most useful
+    # lecture/textbook sources stay first in the UI.
+    source_list = list(sources.values())
     return req_data, source_list
 
 
