@@ -22,7 +22,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-DATA_DIR = Path(os.environ.get("RAG_ARCHIVE_DIR", "/Users/youssef_ramadan/College Archive")).expanduser()
+DATA_DIR = Path(os.environ.get("RAG_ARCHIVE_DIR", str(Path.home() / "College Archive"))).expanduser()
 BASE_DIR = Path.home() / "Documents" / "RAG-System-Data"
 BASE_DIR.mkdir(parents=True, exist_ok=True)
 CHROMA_PATH = str(BASE_DIR / "chroma_db")
@@ -31,6 +31,8 @@ ARCHIVE_LIST_CACHE = BASE_DIR / "archive_file_list.json"
 client = chromadb.PersistentClient(path=CHROMA_PATH)
 collection = client.get_or_create_collection("course_notes")
 COLLECTION_LOCK = threading.RLock()
+SOURCE_PATH_CACHE: dict[tuple[str, str], str] = {}
+SOURCE_PATH_CACHE_LOCK = threading.RLock()
 
 EMBED_MODEL = "all-minilm"
 CHAT_MODEL = "qwen2.5-coder:7b"
@@ -61,6 +63,58 @@ MAX_RELEVANT_DISTANCE = 0.85
 # strips genuinely irrelevant ones, so this mostly trims marginal matches.
 N_RESULTS = 5
 
+
+def _course_for_archive_relative_path(relative_path: Path) -> str:
+    parts = relative_path.parts[:-1]
+    if len(parts) >= 2:
+        return f"{parts[0]} - {parts[1]}"
+    if len(parts) == 1:
+        return parts[0]
+    return "Uncategorized"
+
+
+def _resolve_source_path(metadata: dict) -> str | None:
+    """Resolve a retrieved source to a file inside the configured archive."""
+    archive_root = DATA_DIR.resolve()
+    file_key = metadata.get("file_key")
+    if isinstance(file_key, str) and file_key:
+        candidate = (archive_root / file_key).resolve()
+        if candidate.is_relative_to(archive_root) and candidate.is_file():
+            return str(candidate)
+
+    source_name = Path(str(metadata.get("source", ""))).name
+    course_name = str(metadata.get("course", ""))
+    if not source_name or not archive_root.is_dir():
+        return None
+
+    cache_key = (course_name, source_name)
+    with SOURCE_PATH_CACHE_LOCK:
+        cached_path = SOURCE_PATH_CACHE.get(cache_key)
+    if cached_path and Path(cached_path).is_file():
+        return cached_path
+
+    matches = []
+    try:
+        for candidate in archive_root.rglob("*"):
+            if not candidate.is_file() or candidate.name != source_name:
+                continue
+            relative_path = candidate.relative_to(archive_root)
+            if course_name and _course_for_archive_relative_path(relative_path) != course_name:
+                continue
+            matches.append(candidate.resolve())
+            if len(matches) > 1:
+                return None
+    except OSError as error:
+        print(f"Could not resolve archive source {source_name!r}: {error}")
+        return None
+
+    if len(matches) == 1 and matches[0].is_file() and matches[0].is_relative_to(archive_root):
+        resolved = str(matches[0])
+        with SOURCE_PATH_CACHE_LOCK:
+            SOURCE_PATH_CACHE[cache_key] = resolved
+        return resolved
+    return None
+
 # Skip the query-rewrite LLM call (a full extra round-trip) when the current
 # message doesn't show signs of depending on prior context. Short messages
 # and messages containing a pronoun are the cases that actually need
@@ -72,6 +126,8 @@ _FOLLOWUP_PHRASES = (
     "make sure", "based on that", "based on this", "based in the scope", "in the scope",
     "in scope", "that list", "those topics", "previous answer", "what you said",
     "can you confirm", "please confirm", "verify that", "is that", "are those", "does that",
+    "where can i find", "where could i find", "where i can find", "where is", "where are",
+    "which file", "what file", "which lecture", "what lecture", "locate the file",
 )
 
 
@@ -444,6 +500,7 @@ _GROUNDING_STOP_WORDS = {
     "sure", "that", "thats", "the", "their", "them", "these", "this", "those", "through", "topics",
     "topic", "verify", "what", "which", "with", "would", "you", "your", "based", "in", "and", "for",
     "from", "is", "it", "on", "to", "all", "list", "summarize", "summary", "within", "according",
+    "where", "find", "file", "files", "locate", "located", "discussed", "open", "show",
 }
 
 
@@ -456,9 +513,60 @@ def _grounding_terms(text: str) -> set[str]:
     }
 
 
+def _is_source_location_query(query: str) -> bool:
+    q = query.lower()
+    if any(phrase in q for phrase in (
+        "where can i find", "where could i find", "where i can find", "where is", "where are",
+        "which file", "what file", "which lecture", "what lecture", "locate the file",
+    )):
+        return True
+    words = set(re.findall(r"[a-z]+", q))
+    return "where" in words and bool(words & {"find", "locate", "located", "discussed", "appear"})
+
+
+_SEARCH_ACRONYM_EXPANSIONS = {
+    "rl": "reinforcement learning",
+    "ml": "machine learning",
+    "dsp": "digital signal processing",
+    "cnn": "convolutional neural network",
+    "rnn": "recurrent neural network",
+    "svm": "support vector machine",
+}
+
+
+def _expand_search_acronyms(query: str) -> str:
+    for acronym, expansion in _SEARCH_ACRONYM_EXPANSIONS.items():
+        query = re.sub(
+            rf"\b{acronym}\b",
+            lambda match, expansion=expansion: f"{match.group(0)} {expansion}",
+            query,
+            flags=re.IGNORECASE,
+        )
+    return query
+
+
+def _source_excerpt_matches(query: str, excerpt: str, query_terms: set[str], minimum_hits: int) -> bool:
+    excerpt_lower = excerpt.lower()
+    excerpt_terms = set(re.findall(r"[a-z0-9]+", excerpt_lower))
+    aliases_in_query = [
+        (acronym, expansion)
+        for acronym, expansion in _SEARCH_ACRONYM_EXPANSIONS.items()
+        if re.search(rf"\b{acronym}\b", query, flags=re.IGNORECASE)
+    ]
+    for acronym, expansion in aliases_in_query:
+        expansion_terms = set(expansion.split())
+        if acronym not in excerpt_terms and not expansion_terms.issubset(excerpt_terms):
+            return False
+    if aliases_in_query:
+        return True
+    return len(query_terms & _grounding_terms(excerpt)) >= minimum_hits
+
+
 def prepare_chat(req: ChatRequest):
     user_query = req.messages[-1].content
     requires_lecture_grounding = _requires_lecture_grounding(user_query)
+    requires_source_location = _is_source_location_query(user_query)
+    requires_source_grounding = requires_lecture_grounding or requires_source_location
     include_curriculum = _needs_curriculum_context(user_query)
     include_archive = _needs_archive_listing(user_query)
     include_archive_files = include_archive and any(term in user_query.lower() for term in (
@@ -467,7 +575,7 @@ def prepare_chat(req: ChatRequest):
 
     # 1. Resolve context into a standalone query for ChromaDB
     try:
-        search_query = get_standalone_query(req.messages)
+        search_query = _expand_search_acronyms(get_standalone_query(req.messages))
 
         # 2. Search ChromaDB using the optimized query
         query_embedding = get_embedding(search_query)
@@ -489,16 +597,19 @@ def prepare_chat(req: ChatRequest):
     distances = results['distances'][0] if results.get('distances') else [0] * len(retrieved_docs)
 
     grounding_query_terms = set()
-    if requires_lecture_grounding:
-        prior_user_requests = " ".join(
-            message.content for message in req.messages[:-1] if message.role == "user"
-        )
-        grounding_query_terms = _grounding_terms(f"{search_query} {prior_user_requests}")
+    if requires_source_grounding:
+        grounding_text = search_query
+        if requires_lecture_grounding:
+            prior_user_requests = " ".join(
+                message.content for message in req.messages[:-1] if message.role == "user"
+            )
+            grounding_text = f"{grounding_text} {prior_user_requests}"
+        grounding_query_terms = _grounding_terms(grounding_text)
     min_grounding_term_hits = 2 if len(grounding_query_terms) >= 2 else 1
 
-    print(f"\n[retrieval] search_query = {search_query!r} grounded={requires_lecture_grounding}")
+    print(f"\n[retrieval] search_query = {search_query!r} grounded={requires_source_grounding}")
     context_blocks = []
-    sources = set()
+    sources = {}
     candidate_courses = set()
     candidate_files = set()
     for doc, meta, dist in zip(retrieved_docs, metadatas, distances):
@@ -510,38 +621,64 @@ def prepare_chat(req: ChatRequest):
         candidate_files.add(source_name)
         if course_name:
             candidate_courses.add(course_name)
-        term_hits = grounding_query_terms & _grounding_terms(f"{doc} {source_name} {course_name}")
-        if requires_lecture_grounding and (
-            not grounding_query_terms or len(term_hits) < min_grounding_term_hits
-        ):
+        excerpt_for_match = f"{doc} {source_name} {course_name}"
+        term_hits = grounding_query_terms & _grounding_terms(excerpt_for_match)
+        source_matches = _source_excerpt_matches(
+            f"{search_query} {user_query}",
+            excerpt_for_match,
+            grounding_query_terms,
+            min_grounding_term_hits,
+        )
+        if requires_source_grounding and (not grounding_query_terms or not source_matches):
             print(
                 f"  [drop-topic-mismatch] distance={dist:.3f}  source={source_name} "
                 f"matched_terms={sorted(term_hits)}"
             )
             continue
         print(f"  [KEEP] distance={dist:.3f}  source={source_name}")
-        sources.add(source_name)
-        context_blocks.append(f"[Source File: {source_name}]\n{doc}")
+        source_path = _resolve_source_path(meta)
+        source_ref = {
+            "name": source_name,
+            "course": course_name,
+            "path": source_path,
+        }
+        source_key = source_path or f"{course_name}\0{source_name}"
+        sources[source_key] = source_ref
+        source_label = f"{course_name} / {source_name}" if course_name else source_name
+        path_line = f"\n[Full file path: {source_path}]" if source_path else ""
+        context_blocks.append(f"[Source File: {source_label}]{path_line}\n{doc}")
 
-    if requires_lecture_grounding and not context_blocks:
+    if requires_source_grounding and not context_blocks:
         sync_state = ARCHIVE_SYNC.status()
         pending_files = int(sync_state.get("pending_files", 0) or 0)
         candidates = ", ".join(sorted(candidate_courses)[:3]) or ", ".join(sorted(candidate_files)[:3])
-        candidate_sentence = (
-            f"The closest matches were from {candidates}, which do not support that topic list. "
-            if candidates else "The notes I retrieved do not support that topic list. "
-        )
         pending_sentence = (
             f"The archive is still updating ({pending_files} files pending), so those lectures may not be indexed yet. "
             if pending_files else ""
         )
-        forced_reply = (
-            "I can't verify that previous topic list from your lecture notes. "
-            + candidate_sentence
-            + pending_sentence
-            + "I shouldn't claim those topics are in scope until matching lecture excerpts are available."
-        )
-        print("[retrieval] No lecture excerpts passed the grounding check; returning a verification response.")
+        if requires_source_location:
+            candidate_sentence = (
+                f"The closest results were from {candidates}, but their excerpts do not match the requested topic. "
+                if candidates else "I didn't find a relevant excerpt in the indexed notes. "
+            )
+            forced_reply = (
+                "I couldn't locate a matching lecture in your indexed notes. "
+                + candidate_sentence
+                + pending_sentence
+                + "I left out those unrelated files instead of presenting them as a match."
+            )
+        else:
+            candidate_sentence = (
+                f"The closest matches were from {candidates}, which do not support that topic list. "
+                if candidates else "The notes I retrieved do not support that topic list. "
+            )
+            forced_reply = (
+                "I can't verify that previous topic list from your lecture notes. "
+                + candidate_sentence
+                + pending_sentence
+                + "I shouldn't claim those topics are in scope until matching lecture excerpts are available."
+            )
+        print("[retrieval] No excerpts passed the source grounding check; returning a direct response.")
         return {"forced_reply": forced_reply}, []
 
     context = "\n\n---\n\n".join(context_blocks) if context_blocks else "(no sufficiently relevant excerpts found)"
@@ -552,7 +689,9 @@ def prepare_chat(req: ChatRequest):
         "unless the excerpt supports it. If notes do not cover a general academic topic, answer from your "
         "knowledge and make that distinction clear. For personal archive facts, rely only on a supplied "
         "archive listing or retrieved excerpts; if neither is supplied, say the exact archive detail was not "
-        "loaded. Show calculation steps when useful, and keep ordinary answers concise."
+        "loaded. When asked where information is found, name the course and file path shown with the "
+        "retrieved excerpt; never guess a page number. Show calculation steps when useful, and keep ordinary "
+        "answers concise."
     )
     if requires_lecture_grounding:
         system_prompt += (
@@ -568,6 +707,12 @@ def prepare_chat(req: ChatRequest):
                 f" The archive index is currently updating with {sync_state['pending_files']} pending files; "
                 "mention that results may be incomplete if it affects the answer."
             )
+    if requires_source_location:
+        system_prompt += (
+            " The user is asking where a lecture or concept appears. Cite only retrieved excerpts that "
+            "match the requested topic. Lead with the course and exact file path. If no matching excerpt "
+            "was retrieved, say it could not be located and do not cite the nearest unrelated file."
+        )
 
     prompt_sections = []
     if include_curriculum:
@@ -627,7 +772,8 @@ def prepare_chat(req: ChatRequest):
             "temperature": 0.1,
         }
     }
-    return req_data, list(sources)
+    source_list = sorted(sources.values(), key=lambda source: (source["course"], source["name"]))
+    return req_data, source_list
 
 
 @app.post("/chat")

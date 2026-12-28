@@ -13,7 +13,7 @@ import io
 
 DATA_DIR = os.environ.get(
     "RAG_ARCHIVE_DIR",
-    "/Users/youssef_ramadan/College Archive",
+    str(Path.home() / "College Archive"),
 )
 
 BASE_DIR = Path.home() / "Documents" / "RAG-System-Data"
@@ -137,22 +137,28 @@ def main():
             # A single dense chunk can invalidate a batch. Retry each input
             # separately so oversized text can be split without dropping the
             # rest of that batch.
-            for text, filename, course_name, page_num in pending:
+            for text, filename, course_name, page_num, relative_path in pending:
                 try:
                     for vector, part in embed_chunk_adaptively(text):
-                        entries.append((part, filename, course_name, page_num, vector))
+                        entries.append((part, filename, course_name, page_num, relative_path, vector))
                 except Exception as e:
                     failed_chunks += 1
                     print(f"  Error embedding page {page_num + 1} in {filename}: {e}")
 
         if entries:
-            ids = [f"chunk_{chunk_id + i}_{filename}_p{page_num}" for i, (_, filename, _, page_num, _) in enumerate(entries)]
+            ids = [
+                f"chunk_{chunk_id + i}_{filename}_p{page_num}"
+                for i, (_, filename, _, page_num, _, _) in enumerate(entries)
+            ]
             try:
                 collection.add(
                     ids=ids,
-                    embeddings=[entry[4] for entry in entries],
+                    embeddings=[entry[5] for entry in entries],
                     documents=[entry[0] for entry in entries],
-                    metadatas=[{"source": entry[1], "course": entry[2]} for entry in entries],
+                    metadatas=[
+                        {"source": entry[1], "course": entry[2], "file_key": entry[4]}
+                        for entry in entries
+                    ],
                 )
                 chunk_id += len(entries)
             except Exception as e:
@@ -192,7 +198,7 @@ def main():
                 for chunk in chunks:
                     if not chunk.strip():
                         continue
-                    pending.append((chunk, filename, course_name, page_num))
+                    pending.append((chunk, filename, course_name, page_num, Path(rel_path).as_posix()))
                     if len(pending) >= 32:
                         flush_pending()
             doc.close()

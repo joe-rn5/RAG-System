@@ -223,8 +223,15 @@
         .message-tools { margin-top: 11px; display: flex; align-items: center; gap: 9px; }
         .tool-button { padding: 5px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: #7e8da2; font-size: 12px; cursor: pointer; }
         .tool-button:hover { border-color: #26374a; background: #0e1520; color: #bdd4eb; }
-        .sources { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px; }
-        .source-chip { max-width: 100%; padding: 6px 9px; overflow: hidden; border: 1px solid #20354a; border-radius: 6px; background: rgba(18, 43, 64, .6); color: #9dcaed; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+        .sources { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 7px; }
+        .source-card { min-width: 0; max-width: min(100%, 440px); display: grid; gap: 4px; padding: 8px 10px; border: 1px solid #20354a; border-radius: 8px; background: rgba(18, 43, 64, .6); }
+        .source-course { color: #8ca2ba; font-size: 11px; }
+        .source-chip { max-width: 100%; padding: 0; overflow: hidden; border: 0; background: transparent; color: #9dcaed; font-size: 12px; font-weight: 650; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+        .source-chip:hover:not(:disabled) { color: #d4ecff; text-decoration: underline; text-underline-offset: 3px; }
+        .source-chip:focus-visible { outline: 2px solid #58b8ff; outline-offset: 3px; border-radius: 3px; }
+        .source-chip:disabled { color: #77869b; cursor: default; }
+        .source-path { overflow-wrap: anywhere; color: #8291a5; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; line-height: 1.45; user-select: text; }
+        .source-open-error { color: #ffb7c2; font-size: 11px; }
         .thinking { display: inline-flex; align-items: center; gap: 9px; padding: 7px 0; color: #8e9db1; font-size: 13px; }
         .thinking-dots { display: flex; gap: 3px; }
         .thinking-dots span { width: 4px; height: 4px; border-radius: 50%; background: #58b8ff; animation: pulse 1s infinite ease-in-out; }
@@ -687,11 +694,51 @@
             sourceList.className = 'sources';
             sourceList.setAttribute('aria-label', 'Sources');
             for (const source of sources) {
-                const chip = document.createElement('span');
+                const sourceName = typeof source === 'string'
+                    ? source
+                    : (source.name || source.source || 'Source file');
+                const sourceCourse = typeof source === 'string' ? '' : (source.course || '');
+                const sourcePath = typeof source === 'string' ? '' : (source.path || '');
+                const card = document.createElement('div');
+                card.className = 'source-card';
+                if (sourceCourse) {
+                    const course = document.createElement('span');
+                    course.className = 'source-course';
+                    course.textContent = sourceCourse;
+                    card.appendChild(course);
+                }
+                const chip = document.createElement('button');
+                chip.type = 'button';
                 chip.className = 'source-chip';
-                chip.title = source;
-                chip.textContent = source;
-                sourceList.appendChild(chip);
+                chip.disabled = !sourcePath;
+                chip.title = sourcePath ? `Open file: ${sourcePath}` : 'File path is unavailable';
+                chip.setAttribute('aria-label', sourcePath ? `Open ${sourceName}` : `${sourceName}; file path unavailable`);
+                chip.textContent = sourcePath ? `↗  ${sourceName}` : sourceName;
+                if (sourcePath) {
+                    chip.addEventListener('click', async () => {
+                        chip.disabled = true;
+                        try {
+                            await window.__TAURI__.core.invoke('open_archive_file', { path: sourcePath });
+                        } catch (error) {
+                            let note = card.querySelector('.source-open-error');
+                            if (!note) {
+                                note = document.createElement('span');
+                                note.className = 'source-open-error';
+                                card.appendChild(note);
+                            }
+                            note.textContent = `Could not open file: ${error}`;
+                            console.error('Could not open source file:', error);
+                        } finally {
+                            chip.disabled = false;
+                        }
+                    });
+                }
+                card.appendChild(chip);
+                const pathLabel = document.createElement('code');
+                pathLabel.className = 'source-path';
+                pathLabel.textContent = sourcePath || 'Local file path unavailable';
+                card.appendChild(pathLabel);
+                sourceList.appendChild(card);
             }
             body.appendChild(sourceList);
         }
