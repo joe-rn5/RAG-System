@@ -170,6 +170,7 @@
         }
         .sidebar-link.active { color: var(--text); background: var(--panel-active); }
         .sidebar-link .nav-icon { width: 17px; color: #7cbff0; text-align: center; }
+        #archive-nav .nav-icon { font-size: 17px; }
         .history-list { display: flex; flex-direction: column; gap: 4px; max-height: 32vh; overflow: auto; scrollbar-color: var(--scrollbar) transparent; }
         .history-empty { padding: 4px 9px; color: var(--muted-subtle); font-size: 13px; }
         .history-item { display: flex; align-items: center; gap: 3px; min-width: 0; border-radius: 8px; }
@@ -180,28 +181,24 @@
         .history-delete:hover { background: var(--panel-active); color: #c53652; }
         .sidebar-spacer { flex: 1; }
         .theme-toggle {
-            width: 100%;
-            min-height: 60px;
-            padding: 10px 12px;
+            width: 42px;
+            height: 42px;
+            flex: 0 0 42px;
+            padding: 0;
             display: flex;
             align-items: center;
-            justify-content: flex-start;
-            gap: 10px;
+            justify-content: center;
             border: 1px solid var(--line);
-            border-radius: 11px;
-            background: var(--privacy-bg);
+            border-radius: 50%;
+            background: var(--panel-active);
             color: var(--text);
-            text-align: left;
             cursor: pointer;
             transition: background-color .34s ease, border-color .34s ease, color .34s ease, transform .18s ease;
         }
         .theme-toggle:hover { color: var(--text); border-color: var(--blue); transform: translateY(-1px); }
         .theme-toggle:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
-        .theme-icon { display: inline-grid; place-items: center; width: 22px; flex: 0 0 22px; color: var(--blue); font-size: 20px; transition: transform .4s cubic-bezier(.2,.8,.2,1), color .3s ease; }
+        .theme-icon { display: inline-grid; place-items: center; width: 24px; height: 24px; color: var(--blue); font-size: 20px; transition: transform .4s cubic-bezier(.2,.8,.2,1), color .3s ease; }
         .theme-toggle.is-switching .theme-icon { transform: rotate(180deg) scale(.72); }
-        .theme-toggle-copy { min-width: 0; display: grid; gap: 3px; }
-        .theme-label { color: var(--text); font-size: 14px; font-weight: 650; }
-        .theme-description { color: var(--muted); font-size: 12px; }
         .sidebar-footer { margin: 12px 4px 0; color: var(--muted-subtle); font-size: 12px; }
         .main-panel { min-width: 0; flex: 1; display: flex; flex-direction: column; }
         .topbar {
@@ -242,6 +239,74 @@
             scroll-behavior: smooth;
             scrollbar-color: var(--scrollbar) transparent;
         }
+        .archive-page {
+            min-height: 0;
+            flex: 1;
+            overflow: auto;
+            padding: 32px clamp(18px, 4vw, 54px) 38px;
+            scrollbar-color: var(--scrollbar) transparent;
+        }
+        .archive-page[hidden] { display: none; }
+        .archive-page-inner { width: min(1050px, 100%); margin: 0 auto; }
+        .archive-page-heading { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 23px; }
+        .archive-page-heading h1 { margin: 0; color: var(--text); font-size: clamp(26px, 3vw, 34px); letter-spacing: -.035em; }
+        .archive-page-heading p { margin: 7px 0 0; color: var(--muted); font-size: 15px; line-height: 1.55; }
+        .archive-refresh { min-height: 39px; flex: 0 0 auto; padding: 0 13px; display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--panel-soft); color: var(--text); cursor: pointer; transition: border-color .18s ease, background-color .18s ease, transform .18s ease; }
+        .archive-refresh:hover { border-color: var(--blue); background: var(--panel-hover); transform: translateY(-1px); }
+        .archive-refresh:disabled { opacity: .65; cursor: wait; transform: none; }
+        .archive-refresh-icon { color: var(--blue-bright); font-size: 18px; line-height: 1; }
+        .archive-refresh.is-refreshing .archive-refresh-icon { animation: archive-spin .8s linear infinite; }
+        @keyframes archive-spin { to { transform: rotate(360deg); } }
+        .archive-overview { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 15px; }
+        .archive-stat { min-width: 130px; padding: 11px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-card); }
+        .archive-stat-value { color: var(--text); font-size: 17px; font-weight: 720; }
+        .archive-stat-label { margin-top: 3px; color: var(--muted); font-size: 12px; }
+        .archive-root-path { margin-bottom: 17px; overflow-wrap: anywhere; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+        .archive-tree-card { overflow: hidden; border: 1px solid var(--line); border-radius: 13px; background: var(--panel-card); }
+        .archive-tree-toolbar { padding: 13px 15px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); }
+        .archive-tree-title { color: var(--text); font-size: 15px; font-weight: 700; }
+        .archive-tree-updated { color: var(--muted); font-size: 12px; text-align: right; }
+        .archive-search-wrap { padding: 12px 15px 0; }
+        .archive-search { width: 100%; height: 38px; padding: 0 11px; border: 1px solid var(--line); border-radius: 8px; outline: 0; background: var(--panel); color: var(--text); font-size: 14px; }
+        .archive-search:focus { border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-soft); }
+        .archive-search::placeholder { color: var(--placeholder); }
+        .archive-tree { padding: 12px 15px 17px; }
+        .archive-tree-folder { min-width: 0; }
+        .archive-tree-folder > summary { min-height: 34px; padding: 5px 7px; display: flex; align-items: center; gap: 8px; border-radius: 7px; color: var(--text); list-style: none; cursor: pointer; user-select: none; }
+        .archive-tree-folder > summary::-webkit-details-marker { display: none; }
+        .archive-tree-folder > summary:hover { background: var(--panel-hover); }
+        .archive-tree-chevron { width: 13px; flex: 0 0 13px; color: var(--muted); font-size: 17px; line-height: 1; transition: transform .16s ease; }
+        .archive-tree-folder[open] > summary .archive-tree-chevron { transform: rotate(90deg); }
+        .archive-folder-icon { color: var(--blue-bright); font-size: 14px; }
+        .archive-tree-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+        .archive-tree-count { margin-left: auto; color: var(--muted-subtle); font-size: 11px; white-space: nowrap; }
+        .archive-tree-children { margin: 2px 0 4px 12px; padding-left: 12px; border-left: 1px solid var(--line); }
+        .archive-tree-file { width: 100%; min-height: 32px; padding: 5px 8px; display: flex; align-items: center; gap: 8px; border: 0; border-radius: 7px; background: transparent; color: var(--muted-strong); text-align: left; cursor: pointer; }
+        .archive-tree-file:hover { background: var(--panel-hover); color: var(--text); }
+        .archive-file-icon { color: var(--blue); font-size: 12px; }
+        .archive-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+        .archive-tree-error, .archive-tree-empty { padding: 14px 8px; color: var(--muted); font-size: 14px; line-height: 1.55; }
+        .archive-tree-error { color: #d77c88; }
+        .archive-index-status { margin: 12px 2px 0; color: var(--muted); font-size: 12px; }
+        .profile-page-inner { max-width: 790px; }
+        .profile-local-badge { flex: 0 0 auto; padding: 8px 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-card); color: var(--muted-strong); font-size: 12px; }
+        .profile-local-badge span { margin-right: 6px; color: var(--blue-bright); }
+        .profile-memory-note { margin: 2px 0 22px; padding: 14px 16px; display: grid; gap: 5px; border: 1px solid var(--source-border); border-radius: 10px; background: var(--source-bg); color: var(--muted-strong); font-size: 13px; line-height: 1.55; }
+        .profile-memory-note strong { color: var(--text); font-size: 14px; }
+        .profile-facts-heading { margin-bottom: 9px; display: flex; align-items: center; justify-content: space-between; color: var(--text); font-size: 15px; font-weight: 700; }
+        .profile-facts-heading > span:last-child { color: var(--muted); font-size: 12px; font-weight: 500; }
+        .profile-facts { display: grid; gap: 7px; }
+        .profile-fact { padding: 12px 14px; display: flex; align-items: flex-start; gap: 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel-card); color: var(--text-soft); font-size: 14px; line-height: 1.5; }
+        .profile-fact-mark { flex: 0 0 auto; color: var(--blue-bright); font-size: 14px; }
+        .profile-fact-copy { min-width: 0; flex: 1; }
+        .profile-fact-meta { margin-top: 4px; color: var(--muted-subtle); font-size: 11px; }
+        .profile-add-form { margin-top: 20px; padding: 15px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel-card); }
+        .profile-add-form > label { display: block; margin-bottom: 9px; color: var(--text); font-size: 14px; font-weight: 650; }
+        .profile-add-row { display: flex; align-items: stretch; gap: 9px; }
+        #profile-input { min-width: 0; flex: 1; resize: vertical; padding: 10px 11px; border: 1px solid var(--line); border-radius: 8px; outline: 0; background: var(--panel); color: var(--text); font-size: 14px; line-height: 1.5; }
+        #profile-input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-soft); }
+        .profile-add-button { min-height: auto; align-self: stretch; border-color: var(--line-strong); border-radius: 8px; }
+        .profile-feedback { min-height: 18px; margin-top: 7px; color: var(--muted); font-size: 12px; }
         .chat-inner { width: min(850px, calc(100% - 54px)); min-height: 100%; margin: 0 auto; padding: 40px 0 28px; }
         .welcome { min-height: 100%; display: flex; flex-direction: column; justify-content: center; padding: 12px 0 54px; }
         .welcome[hidden] { display: none; }
@@ -339,19 +404,25 @@
         @media (max-width: 760px) {
             .sidebar { width: 66px; flex-basis: 66px; align-items: center; padding: 16px 8px; }
             .brand { padding: 0 0 22px; }
-            .brand-copy, .new-chat .new-label, .sidebar-label, .sidebar-link .nav-label, .history-list, .theme-toggle-copy, .sidebar-footer { display: none; }
+            .brand-copy, .new-chat .new-label, .sidebar-label, .sidebar-link .nav-label, .history-list, .sidebar-footer { display: none; }
             .new-chat { width: 42px; height: 42px; justify-content: center; padding: 0; }
             .new-chat .plus { font-size: 23px; }
             .sidebar-link { width: 42px; height: 40px; justify-content: center; padding: 0; }
             .topbar { height: 64px; flex-basis: 64px; padding: 0 16px; }
             .topbar-caption { display: none; }
-            .theme-toggle { width: 42px; min-height: 42px; padding: 0; justify-content: center; }
-            .theme-icon { width: 20px; flex-basis: 20px; }
             .status-pill { max-width: 52vw; }
             .chat-inner { width: calc(100% - 30px); padding-top: 25px; }
             .prompt-grid { grid-template-columns: 1fr; }
             .welcome { justify-content: flex-start; padding-top: 38px; }
             .composer-wrap { padding-right: 12px; padding-left: 12px; }
+            .archive-page { padding-right: 14px; padding-left: 14px; }
+            .archive-page-heading { align-items: flex-start; }
+            .archive-page-heading p { max-width: 260px; }
+            .archive-tree-toolbar { align-items: flex-start; flex-direction: column; }
+            .archive-tree-updated { text-align: left; }
+            .profile-local-badge { padding: 7px 9px; font-size: 11px; }
+            .profile-add-row { flex-direction: column; }
+            .profile-add-button { align-self: flex-start; min-height: 37px; }
         }
         @media (max-width: 440px) {
             .sidebar { width: 54px; flex-basis: 54px; padding-right: 5px; padding-left: 5px; }
@@ -389,15 +460,17 @@
             <button class="sidebar-link" type="button" data-prompt="Quiz me on an important topic from my notes.">
                 <span class="nav-icon" aria-hidden="true">✳</span><span class="nav-label">Practice questions</span>
             </button>
+            <button class="sidebar-link" id="archive-nav" type="button" aria-current="false">
+                <span class="nav-icon" aria-hidden="true">▣</span><span class="nav-label">Archive</span>
+            </button>
+            <button class="sidebar-link" id="profile-nav" type="button" aria-current="false">
+                <span class="nav-icon" aria-hidden="true">◉</span><span class="nav-label">About me</span>
+            </button>
             <div class="sidebar-label history-heading">Recent conversations</div>
             <div id="history-list" class="history-list" aria-label="Saved conversations"></div>
             <div class="sidebar-spacer"></div>
             <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to light theme" title="Switch to light theme">
                 <span id="theme-icon" class="theme-icon" aria-hidden="true">☼</span>
-                <span class="theme-toggle-copy">
-                    <span id="theme-label" class="theme-label">Use light theme</span>
-                    <span class="theme-description">Change appearance</span>
-                </span>
             </button>
             <div class="sidebar-footer">Built for focused study</div>
         </aside>
@@ -405,14 +478,77 @@
         <main class="main-panel">
             <header class="topbar">
                 <div>
-                    <div class="topbar-title">College Archive RAG</div>
-                    <div class="topbar-caption">Ask clearly. Learn deeply.</div>
+                    <div class="topbar-title" id="topbar-title">College Archive RAG</div>
+                    <div class="topbar-caption" id="topbar-caption">Ask clearly. Learn deeply.</div>
                 </div>
                 <div class="status-pill" title="Local backend and archive index status">
                     <span id="status-dot" aria-hidden="true"></span>
                     <span id="status-text">Starting local services…</span>
                 </div>
             </header>
+
+            <section class="archive-page" id="archive-page" aria-label="Live archive folder tree" hidden>
+                <div class="archive-page-inner">
+                    <div class="archive-page-heading">
+                        <div>
+                            <div class="eyebrow">Your live archive</div>
+                            <h1>Folders and PDF files</h1>
+                            <p>This view follows the folders on your device and refreshes automatically.</p>
+                        </div>
+                        <button class="archive-refresh" id="archive-refresh" type="button">
+                            <span class="archive-refresh-icon" aria-hidden="true">↻</span><span>Refresh</span>
+                        </button>
+                    </div>
+                    <div class="archive-overview" aria-live="polite">
+                        <div class="archive-stat"><div class="archive-stat-value" id="archive-folder-count">—</div><div class="archive-stat-label">folders</div></div>
+                        <div class="archive-stat"><div class="archive-stat-value" id="archive-pdf-count">—</div><div class="archive-stat-label">PDF files</div></div>
+                    </div>
+                    <div class="archive-root-path" id="archive-root-path">Waiting for the archive folder…</div>
+                    <div class="archive-tree-card">
+                        <div class="archive-tree-toolbar">
+                            <div class="archive-tree-title">Folder tree</div>
+                            <div class="archive-tree-updated" id="archive-tree-updated" aria-live="polite">Waiting for the local service…</div>
+                        </div>
+                        <div class="archive-search-wrap">
+                            <label class="sr-only" for="archive-search">Search folders and PDF files</label>
+                            <input class="archive-search" id="archive-search" type="search" placeholder="Filter folders and PDF files…" autocomplete="off">
+                        </div>
+                        <div class="archive-tree" id="archive-tree" role="tree" aria-label="College Archive folders">
+                            <div class="archive-tree-empty">The archive tree will appear here when the local service is ready.</div>
+                        </div>
+                    </div>
+                    <div class="archive-index-status" id="archive-index-status"></div>
+                </div>
+            </section>
+
+            <section class="archive-page" id="profile-page" aria-label="Personal profile memory" hidden>
+                <div class="archive-page-inner profile-page-inner">
+                    <div class="archive-page-heading">
+                        <div>
+                            <div class="eyebrow">Personal context</div>
+                            <h1>About me</h1>
+                            <p>These notes help the assistant tailor answers to you.</p>
+                        </div>
+                        <div class="profile-local-badge"><span aria-hidden="true">◆</span> Saved on this device</div>
+                    </div>
+                    <div class="profile-memory-note">
+                        <strong>Always available to the assistant</strong>
+                        <span>It can add durable details from what you share. Existing notes stay here; there is no remove or edit control.</span>
+                    </div>
+                    <div class="profile-facts-heading"><span>What it knows</span><span id="profile-fact-count">—</span></div>
+                    <div class="profile-facts" id="profile-facts" aria-live="polite">
+                        <div class="archive-tree-empty">Loading your profile…</div>
+                    </div>
+                    <form class="profile-add-form" id="profile-form">
+                        <label for="profile-input">Add a detail for future answers</label>
+                        <div class="profile-add-row">
+                            <textarea id="profile-input" rows="2" maxlength="500" placeholder="For example: I prefer short explanations before worked examples."></textarea>
+                            <button class="archive-refresh profile-add-button" id="profile-add-button" type="submit">Add to memory</button>
+                        </div>
+                        <div class="profile-feedback" id="profile-feedback" aria-live="polite">New details are appended and kept with your other notes.</div>
+                    </form>
+                </div>
+            </section>
 
             <section id="chat-container" class="chat-container" aria-label="Conversation">
                 <div class="chat-inner">
@@ -444,7 +580,7 @@
                 </div>
             </section>
 
-            <div class="composer-wrap">
+            <div class="composer-wrap" id="composer-wrap">
                 <form id="chat-form" class="composer">
                     <div class="composer-main">
                         <label class="sr-only" for="chat-input">Ask College Archive RAG</label>
@@ -468,6 +604,9 @@
         const HISTORY_KEY = 'college-archive-conversations-v1';
         let conversations = [];
         let activeConversationId = null;
+        let archiveTreeRevision = '';
+        let archiveTreeLoading = false;
+        let profileLoading = false;
 
         const chatContainer = document.getElementById('chat-container');
         const messageList = document.getElementById('message-list');
@@ -479,19 +618,30 @@
         const historyList = document.getElementById('history-list');
         const themeToggle = document.getElementById('theme-toggle');
         const themeIcon = document.getElementById('theme-icon');
-        const themeLabel = document.getElementById('theme-label');
+        const archiveNav = document.getElementById('archive-nav');
+        const profileNav = document.getElementById('profile-nav');
+        const archivePage = document.getElementById('archive-page');
+        const profilePage = document.getElementById('profile-page');
+        const chatComposer = document.getElementById('composer-wrap');
+        const topbarTitle = document.getElementById('topbar-title');
+        const topbarCaption = document.getElementById('topbar-caption');
+        const archiveTree = document.getElementById('archive-tree');
+        const archiveSearch = document.getElementById('archive-search');
+        const archiveRefreshButton = document.getElementById('archive-refresh');
+        const archiveTreeUpdated = document.getElementById('archive-tree-updated');
+        const archiveIndexStatus = document.getElementById('archive-index-status');
+        const profileFacts = document.getElementById('profile-facts');
+        const profileFeedback = document.getElementById('profile-feedback');
         let themeSwitchTimeout = null;
 
         function applyTheme(theme, animate = false) {
             const nextTheme = theme === 'light' ? 'light' : 'dark';
             document.documentElement.dataset.theme = nextTheme;
             try { localStorage.setItem('college-archive-theme-v1', nextTheme); } catch (error) { /* Theme still applies for this session. */ }
-            const nextLabel = nextTheme === 'dark' ? 'Use light theme' : 'Use dark theme';
             const nextIcon = nextTheme === 'dark' ? '☼' : '☾';
             const switchLabel = 'Switch to ' + (nextTheme === 'dark' ? 'light' : 'dark') + ' theme';
             themeToggle.setAttribute('aria-label', switchLabel);
             themeToggle.title = switchLabel;
-            themeLabel.textContent = nextLabel;
             themeIcon.textContent = nextIcon;
             if (animate) {
                 themeToggle.classList.remove('is-switching');
@@ -506,6 +656,252 @@
         themeToggle.addEventListener('click', () => {
             applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light', true);
         });
+
+        function setActiveSidebarLink(link) {
+            document.querySelectorAll('.sidebar-link').forEach(item => {
+                const active = item === link;
+                item.classList.toggle('active', active);
+                item.setAttribute('aria-current', active ? 'page' : 'false');
+            });
+        }
+
+        function showChatView(link = null) {
+            archivePage.hidden = true;
+            profilePage.hidden = true;
+            chatContainer.hidden = false;
+            chatComposer.hidden = false;
+            topbarTitle.textContent = 'College Archive RAG';
+            topbarCaption.textContent = 'Ask clearly. Learn deeply.';
+            if (link) setActiveSidebarLink(link);
+            else if (archiveNav.classList.contains('active') || profileNav.classList.contains('active')) {
+                setActiveSidebarLink(document.querySelector('.sidebar-link[data-prompt]'));
+            }
+        }
+
+        function showArchiveView() {
+            archivePage.hidden = false;
+            profilePage.hidden = true;
+            chatContainer.hidden = true;
+            chatComposer.hidden = true;
+            topbarTitle.textContent = 'Your Archive';
+            topbarCaption.textContent = 'The folder tree on this device, kept up to date.';
+            setActiveSidebarLink(archiveNav);
+            void refreshArchiveTree();
+        }
+
+        function showProfileView() {
+            archivePage.hidden = true;
+            profilePage.hidden = false;
+            chatContainer.hidden = true;
+            chatComposer.hidden = true;
+            topbarTitle.textContent = 'About me';
+            topbarCaption.textContent = 'Personal context that stays with your assistant.';
+            setActiveSidebarLink(profileNav);
+            void refreshProfile();
+        }
+
+        function makeArchivePdfButton(node) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'archive-tree-file';
+            button.dataset.search = `${node.name} ${node.relative_path}`.toLocaleLowerCase();
+            button.title = `Open ${node.relative_path}`;
+            button.setAttribute('aria-label', `Open PDF ${node.relative_path}`);
+            const icon = document.createElement('span');
+            icon.className = 'archive-file-icon';
+            icon.setAttribute('aria-hidden', 'true');
+            icon.textContent = '↗';
+            const name = document.createElement('span');
+            name.className = 'archive-file-name';
+            name.textContent = node.name;
+            button.append(icon, name);
+            button.addEventListener('click', async () => {
+                try {
+                    await window.__TAURI__.core.invoke('open_archive_file', { path: node.path });
+                } catch (error) {
+                    archiveIndexStatus.textContent = `Could not open ${node.name}: ${error.message || error}`;
+                }
+            });
+            return button;
+        }
+
+        function makeArchiveFolderNode(node, depth = 0) {
+            const details = document.createElement('details');
+            details.className = 'archive-tree-folder';
+            details.dataset.search = `${node.name} ${node.relative_path || ''}`.toLocaleLowerCase();
+            details.open = depth <= 2;
+
+            const summary = document.createElement('summary');
+            const chevron = document.createElement('span');
+            chevron.className = 'archive-tree-chevron';
+            chevron.setAttribute('aria-hidden', 'true');
+            chevron.textContent = '›';
+            const icon = document.createElement('span');
+            icon.className = 'archive-folder-icon';
+            icon.setAttribute('aria-hidden', 'true');
+            icon.textContent = '▰';
+            const name = document.createElement('span');
+            name.className = 'archive-tree-name';
+            name.textContent = node.name;
+            const count = document.createElement('span');
+            count.className = 'archive-tree-count';
+            const folderCount = (node.children || []).filter(child => child.type === 'folder').length;
+            const pdfCount = (node.children || []).filter(child => child.type === 'pdf').length;
+            count.textContent = [
+                folderCount ? `${folderCount} folder${folderCount === 1 ? '' : 's'}` : '',
+                pdfCount ? `${pdfCount} PDF${pdfCount === 1 ? '' : 's'}` : '',
+            ].filter(Boolean).join(' · ') || 'empty';
+            summary.append(chevron, icon, name, count);
+
+            const children = document.createElement('div');
+            children.className = 'archive-tree-children';
+            children.setAttribute('role', 'group');
+            for (const child of node.children || []) {
+                children.appendChild(child.type === 'folder'
+                    ? makeArchiveFolderNode(child, depth + 1)
+                    : makeArchivePdfButton(child));
+            }
+            details.append(summary, children);
+            return details;
+        }
+
+        function filterArchiveFolder(folder, query) {
+            if (!query) {
+                folder.hidden = false;
+                for (const child of folder.querySelector(':scope > .archive-tree-children').children) {
+                    child.hidden = false;
+                    if (child.matches('.archive-tree-folder')) filterArchiveFolder(child, '');
+                }
+                return true;
+            }
+            const ownMatch = folder.dataset.search.includes(query);
+            const children = folder.querySelector(':scope > .archive-tree-children');
+            let childMatch = false;
+            for (const child of children.children) {
+                if (child.matches('.archive-tree-folder')) {
+                    childMatch = filterArchiveFolder(child, query) || childMatch;
+                } else {
+                    child.hidden = !child.dataset.search.includes(query);
+                    childMatch = !child.hidden || childMatch;
+                }
+            }
+            folder.hidden = !ownMatch && !childMatch;
+            if (ownMatch || childMatch) folder.open = true;
+            return !folder.hidden;
+        }
+
+        function applyArchiveFilter() {
+            const root = archiveTree.querySelector(':scope > .archive-tree-folder');
+            const empty = archiveTree.querySelector(':scope > .archive-filter-empty');
+            if (!root || !empty) return;
+            const found = filterArchiveFolder(root, archiveSearch.value.trim().toLocaleLowerCase());
+            empty.hidden = found;
+        }
+
+        function renderArchiveTree(data) {
+            archiveTree.replaceChildren();
+            archiveTree.appendChild(makeArchiveFolderNode(data.tree));
+            const empty = document.createElement('div');
+            empty.className = 'archive-tree-empty archive-filter-empty';
+            empty.textContent = 'No folders or PDF files match that filter.';
+            empty.hidden = true;
+            archiveTree.appendChild(empty);
+            applyArchiveFilter();
+        }
+
+        async function refreshArchiveTree({ silent = false } = {}) {
+            if (archiveTreeLoading || !backendReady) return;
+            archiveTreeLoading = true;
+            archiveRefreshButton.disabled = true;
+            archiveRefreshButton.classList.add('is-refreshing');
+            if (!silent) archiveTreeUpdated.textContent = 'Reading the current folder tree…';
+            try {
+                const response = await fetch(`${BACKEND_URL}/archive/tree`, {
+                    cache: 'no-store',
+                    signal: AbortSignal.timeout(30000)
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(data.detail || `Archive request failed (${response.status}).`);
+                if (data.revision !== archiveTreeRevision) {
+                    archiveTreeRevision = data.revision;
+                    renderArchiveTree(data);
+                }
+                document.getElementById('archive-root-path').textContent = data.root_path;
+                document.getElementById('archive-folder-count').textContent = Number(data.folder_count || 0).toLocaleString();
+                document.getElementById('archive-pdf-count').textContent = Number(data.pdf_count || 0).toLocaleString();
+                archiveTreeUpdated.textContent = `Checked ${new Date(data.updated_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · auto-refreshes every 30 seconds`;
+                const sync = data.index_sync || {};
+                if (sync.state === 'syncing' || (sync.state === 'checking changes' && sync.pending_files)) {
+                    const pending = Number(sync.pending_files || 0);
+                    archiveIndexStatus.textContent = `Search index updating · ${pending} file${pending === 1 ? '' : 's'} pending`;
+                } else if (sync.state === 'error') {
+                    archiveIndexStatus.textContent = 'The folder tree is current, but the search index needs attention.';
+                } else {
+                    archiveIndexStatus.textContent = 'The folder view reads the archive directly; PDF search indexing checks for changes automatically.';
+                }
+            } catch (error) {
+                archiveTreeUpdated.textContent = 'Could not refresh the archive tree.';
+                if (!archiveTreeRevision) {
+                    archiveTree.replaceChildren();
+                    const errorMessage = document.createElement('div');
+                    errorMessage.className = 'archive-tree-error';
+                    errorMessage.textContent = error.message || String(error);
+                    archiveTree.appendChild(errorMessage);
+                }
+            } finally {
+                archiveTreeLoading = false;
+                archiveRefreshButton.disabled = false;
+                archiveRefreshButton.classList.remove('is-refreshing');
+            }
+        }
+
+        function renderProfileFacts(facts) {
+            profileFacts.replaceChildren();
+            document.getElementById('profile-fact-count').textContent = `${facts.length} kept note${facts.length === 1 ? '' : 's'}`;
+            if (!facts.length) {
+                const empty = document.createElement('div');
+                empty.className = 'archive-tree-empty';
+                empty.textContent = 'No personal notes have been added yet.';
+                profileFacts.appendChild(empty);
+                return;
+            }
+            for (const item of facts) {
+                const card = document.createElement('div');
+                card.className = 'profile-fact';
+                const mark = document.createElement('span');
+                mark.className = 'profile-fact-mark';
+                mark.setAttribute('aria-hidden', 'true');
+                mark.textContent = '◆';
+                const copy = document.createElement('div');
+                copy.className = 'profile-fact-copy';
+                const fact = document.createElement('div');
+                fact.textContent = item.fact;
+                const meta = document.createElement('div');
+                meta.className = 'profile-fact-meta';
+                const origin = item.source === 'manual' ? 'Added by you' : item.source === 'learned' ? 'Learned from chat' : 'Starter preference';
+                const date = item.created_at ? new Date(item.created_at).toLocaleDateString() : '';
+                meta.textContent = [origin, date].filter(Boolean).join(' · ');
+                copy.append(fact, meta);
+                card.append(mark, copy);
+                profileFacts.appendChild(card);
+            }
+        }
+
+        async function refreshProfile({ silent = false } = {}) {
+            if (profileLoading || !backendReady) return;
+            profileLoading = true;
+            try {
+                const response = await fetch(`${BACKEND_URL}/profile`, { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(data.detail || `Profile request failed (${response.status}).`);
+                renderProfileFacts(data.facts || []);
+                if (silent && profileFeedback.textContent.startsWith('Loading')) profileFeedback.textContent = 'New details are appended and kept with your other notes.';
+            } catch (error) {
+                if (!silent) profileFeedback.textContent = `Could not load your profile: ${error.message || error}`;
+            } finally {
+                profileLoading = false;
+            }
+        }
 
         function loadSavedConversations() {
             try {
@@ -599,6 +995,7 @@
 
         async function openConversation(id) {
             if (isProcessing) return;
+            showChatView();
             const conversation = conversations.find(item => item.id === id);
             if (!conversation) return;
             activeConversationId = id;
@@ -653,6 +1050,8 @@
             sendButton.disabled = false;
             chatInput.placeholder = 'Ask a question about your notes…';
             window.setInterval(refreshArchiveStatus, 12000);
+            if (!archivePage.hidden) void refreshArchiveTree({ silent: true });
+            if (!profilePage.hidden) void refreshProfile({ silent: true });
         }
 
         function updateArchiveStatus(sync, indexedChunks) {
@@ -712,16 +1111,19 @@
             window.setTimeout(pollBackend, 1800);
         }
 
-        async function renderMarkdown(element, markdownText) {
+        function renderStreamingMarkdown(element, markdownText) {
             marked.setOptions({
                 breaks: true,
                 gfm: true,
                 headerIds: false,
                 mangle: false
             });
-
             element.innerHTML = sanitizeMarkdownHtml(marked.parse(markdownText));
+            scrollToLatest();
+        }
 
+        async function renderMarkdown(element, markdownText) {
+            renderStreamingMarkdown(element, markdownText);
             // Keep the existing MathJax rendering path unchanged.
             if (window.MathJax && window.MathJax.typesetPromise) {
                 await window.MathJax.typesetPromise([element]);
@@ -901,6 +1303,7 @@
 
             let answer = '';
             let sources = [];
+            let streamPreviewTimer = null;
             try {
                 const response = await fetch(`${BACKEND_URL}/chat/stream`, {
                     method: 'POST',
@@ -924,11 +1327,15 @@
                     if (!dataLine) return;
                     const payload = JSON.parse(dataLine.slice(6));
                     if (payload.error) throw new Error(payload.error);
+                    if (payload.status) statusText.textContent = payload.status;
                     if (payload.token) {
                         answer += payload.token;
-                        assistant.content.textContent = answer;
-                        statusText.textContent = 'Writing your answer…';
-                        scrollToLatest();
+                        if (!streamPreviewTimer) {
+                            streamPreviewTimer = window.setTimeout(() => {
+                                streamPreviewTimer = null;
+                                renderStreamingMarkdown(assistant.content, answer);
+                            }, 70);
+                        }
                     }
                     if (payload.done) {
                         finished = true;
@@ -948,6 +1355,10 @@
                 buffer += decoder.decode();
                 if (buffer.trim()) handleEvent(buffer);
                 if (!finished) throw new Error('The answer stream ended before completion.');
+                if (streamPreviewTimer) {
+                    window.clearTimeout(streamPreviewTimer);
+                    streamPreviewTimer = null;
+                }
 
                 messages.push({ role: 'assistant', content: answer, sources });
                 persistActiveConversation();
@@ -957,7 +1368,11 @@
                 statusText.textContent = 'Ready for your next question';
             } catch (error) {
                 console.error('Chat request failed:', error);
-                assistant.content.textContent = answer;
+                if (streamPreviewTimer) {
+                    window.clearTimeout(streamPreviewTimer);
+                    streamPreviewTimer = null;
+                }
+                if (answer) renderStreamingMarkdown(assistant.content, answer);
                 const note = document.createElement('div');
                 note.className = 'error-note';
                 note.textContent = `Could not finish this answer: ${error.message}`;
@@ -974,6 +1389,7 @@
 
         function resetConversation() {
             if (isProcessing) return;
+            showChatView(document.querySelector('.sidebar-link[data-prompt]'));
             messages = [];
             activeConversationId = null;
             messageList.replaceChildren();
@@ -992,8 +1408,47 @@
 
         document.getElementById('chat-form').addEventListener('submit', sendMessage);
         document.getElementById('new-chat-btn').addEventListener('click', resetConversation);
+        archiveNav.addEventListener('click', showArchiveView);
+        profileNav.addEventListener('click', showProfileView);
+        archiveRefreshButton.addEventListener('click', () => void refreshArchiveTree());
+        archiveSearch.addEventListener('input', applyArchiveFilter);
         document.querySelectorAll('[data-prompt]').forEach(button => {
-            button.addEventListener('click', () => usePrompt(button.dataset.prompt));
+            button.addEventListener('click', () => {
+                showChatView(button.classList.contains('sidebar-link') ? button : null);
+                usePrompt(button.dataset.prompt);
+            });
+        });
+        document.getElementById('profile-form').addEventListener('submit', async event => {
+            event.preventDefault();
+            const input = document.getElementById('profile-input');
+            const addButton = document.getElementById('profile-add-button');
+            const fact = input.value.trim();
+            if (!fact) {
+                profileFeedback.textContent = 'Write a detail first, then add it to memory.';
+                return;
+            }
+            addButton.disabled = true;
+            profileFeedback.textContent = 'Adding this detail to your local memory…';
+            try {
+                const response = await fetch(`${BACKEND_URL}/profile/facts`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ fact })
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(data.detail || `Could not save the detail (${response.status}).`);
+                renderProfileFacts(data.facts || []);
+                if (data.added) {
+                    input.value = '';
+                    profileFeedback.textContent = 'Added. This detail will be included with future questions.';
+                } else {
+                    profileFeedback.textContent = 'That detail is already in your memory.';
+                }
+            } catch (error) {
+                profileFeedback.textContent = error.message || String(error);
+            } finally {
+                addButton.disabled = false;
+            }
         });
         chatInput.addEventListener('input', () => {
             chatInput.style.height = 'auto';
@@ -1017,6 +1472,10 @@
         if (activeConversationId && conversations.some(item => item.id === activeConversationId)) {
             openConversation(activeConversationId);
         }
+        window.setInterval(() => {
+            if (!archivePage.hidden) void refreshArchiveTree({ silent: true });
+            if (!profilePage.hidden) void refreshProfile({ silent: true });
+        }, 30000);
         pollBackend();
     </script>
 </body>
