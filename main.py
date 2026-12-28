@@ -562,8 +562,46 @@ def _source_excerpt_matches(query: str, excerpt: str, query_terms: set[str], min
     return len(query_terms & _grounding_terms(excerpt)) >= minimum_hits
 
 
+def _field_clarification_context(messages: List[Message]) -> str:
+    """Return the definition plus its field clarification from recent user turns."""
+    user_turns = [message.content.strip() for message in messages if message.role == "user"]
+    for earlier_question, clarification in reversed(list(zip(user_turns, user_turns[1:]))):
+        field = clarification.lower()
+        question = earlier_question.lower()
+        if not re.match(r"^(in|for|within|from)\b", field):
+            continue
+        if not re.search(r"\b(what is|what does|what are|meaning of|define|explain)\b", question):
+            continue
+        clarified_terms = _grounding_terms(_expand_search_acronyms(field))
+        if len(clarified_terms) >= 2:
+            return f"{earlier_question} {clarification}"
+    return ""
+
+
+def _is_field_clarification(messages: List[Message]) -> bool:
+    """Detect a short field-of-study clarification to an ambiguous definition question."""
+    if not messages or messages[-1].role != "user":
+        return False
+    latest = messages[-1].content.strip().lower()
+    return (
+        bool(re.match(r"^(in|for|within|from)\b", latest))
+        and bool(_field_clarification_context(messages))
+        and len(_grounding_terms(_expand_search_acronyms(latest))) >= 2
+    )
+
+
 def prepare_chat(req: ChatRequest):
     user_query = req.messages[-1].content
+    clarification_context = _field_clarification_context(req.messages)
+    unresolved_reference = (
+        len(re.findall(r"[a-zA-Z']+", user_query)) <= 8
+        and bool(re.search(r"\b(it|this|that|there|those|these)\b", user_query, re.IGNORECASE))
+    )
+    field_clarification = _is_field_clarification(req.messages) or (
+        bool(clarification_context)
+        and unresolved_reference
+        and _is_source_location_query(user_query)
+    )
     requires_lecture_grounding = _requires_lecture_grounding(user_query)
     requires_source_location = _is_source_location_query(user_query)
     requires_source_grounding = requires_lecture_grounding or requires_source_location
@@ -576,6 +614,13 @@ def prepare_chat(req: ChatRequest):
     # 1. Resolve context into a standalone query for ChromaDB
     try:
         search_query = _expand_search_acronyms(get_standalone_query(req.messages))
+        if field_clarification and clarification_context:
+            search_query = _expand_search_acronyms(f"{search_query} {clarification_context}")
+            clarified_text = f"{search_query} {user_query}".lower()
+            if re.search(r"\blda\b", clarified_text) and re.search(
+                r"\b(ml|machine learning|data science)\b", clarified_text
+            ):
+                search_query += " linear discriminant analysis"
 
         # 2. Search ChromaDB using the optimized query
         query_embedding = get_embedding(search_query)
@@ -618,10 +663,31 @@ def prepare_chat(req: ChatRequest):
             continue  # not actually relevant — don't use it, don't cite it
         source_name = meta.get("source", "Unknown file")
         course_name = meta.get("course", "")
+        excerpt_for_match = f"{doc} {source_name} {course_name}"
+        if field_clarification:
+            clarified_query = f"{search_query} {clarification_context} {user_query}"
+            clarified_terms = _grounding_terms(_expand_search_acronyms(clarified_query))
+            clarified_matches = _source_excerpt_matches(
+                clarified_query,
+                excerpt_for_match,
+                clarified_terms,
+                2,
+            )
+            excerpt_terms = set(re.findall(r"[a-z0-9]+", excerpt_for_match.lower()))
+            if re.search(r"\blda\b", clarified_query, re.IGNORECASE):
+                has_lda_evidence = "lda" in excerpt_terms or {
+                    "linear", "discriminant", "analysis"
+                }.issubset(excerpt_terms)
+                clarified_matches = clarified_matches and has_lda_evidence
+            if not clarified_matches:
+                print(
+                    f"  [drop-field-mismatch] distance={dist:.3f}  source={source_name} "
+                    f"field={user_query!r}"
+                )
+                continue
         candidate_files.add(source_name)
         if course_name:
             candidate_courses.add(course_name)
-        excerpt_for_match = f"{doc} {source_name} {course_name}"
         term_hits = grounding_query_terms & _grounding_terms(excerpt_for_match)
         source_matches = _source_excerpt_matches(
             f"{search_query} {user_query}",
@@ -658,14 +724,14 @@ def prepare_chat(req: ChatRequest):
         )
         if requires_source_location:
             candidate_sentence = (
-                f"The closest results were from {candidates}, but their excerpts do not match the requested topic. "
-                if candidates else "I didn't find a relevant excerpt in the indexed notes. "
+                f"The closest indexed results were from {candidates}, but I couldn't confirm the requested topic there. "
+                if candidates else "I couldn't find a matching excerpt in the indexed notes. "
             )
             forced_reply = (
                 "I couldn't locate a matching lecture in your indexed notes. "
                 + candidate_sentence
                 + pending_sentence
-                + "I left out those unrelated files instead of presenting them as a match."
+                + "I left out unrelated files instead of presenting them as a match."
             )
         else:
             candidate_sentence = (
@@ -693,6 +759,16 @@ def prepare_chat(req: ChatRequest):
         "retrieved excerpt; never guess a page number. Show calculation steps when useful, and keep ordinary "
         "answers concise."
     )
+    if field_clarification:
+        system_prompt += (
+            " The conversation clarifies the field for an earlier ambiguous definition question. Keep using "
+            "that field for short follow-ups such as 'where is it?'. Do not reuse an earlier meaning from a "
+            "different field. Cite a lecture file only if its retrieved excerpt supports both the term and "
+            "the clarified field. For a definition question with no matching excerpt, say the definition is "
+            "general knowledge and that the earlier file does not support this meaning. For a location "
+            "question with no matching excerpt, say it could not be located; do not substitute a general "
+            "definition."
+        )
     if requires_lecture_grounding:
         system_prompt += (
             " The user is asking whether information is within their lecture scope. Use only the retrieved "
